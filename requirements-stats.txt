@@ -1,0 +1,3 @@
+# Game statistics (backend/stats). Foundry, the luxforge package, comes only from the private
+# LuxForge feed: point pip at it first (see docs/statistics.md). Never install it from PyPI.
+luxforge[postgres]==0.19.2

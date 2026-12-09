@@ -17,6 +17,9 @@ api: backend/main.py (FastAPI + uvicorn, PORT)   health: /api/health
    |  20 Hz simulation loop, broadcasts state to every connected client
    v
 backend/simulation.py, world_map.py, pathfinding.py, inventory.py, storage.py
+   |  observer calls (never blocking)
+   v
+backend/stats/  memory buffer -> disk spool (/data) -> PostgreSQL 17 (private)
 ```
 
 | Where | Game | API |
@@ -39,6 +42,7 @@ pins this.
 | `inventory.py` | The shared slot inventory used by LuxBot, storage boxes and dropped piles: item catalogue and stack limits, insert (partial stacks first), transfer, rearrange, bulk transfer, consume, locks, filters and aggregation. Every operation checks before it changes anything, so a refused or partial move never loses or duplicates items. |
 | `storage.py` | Storage boxes (name, one of ten colours, filter, own inventory) and ground piles; the starter boxes and the interaction range. |
 | `pathfinding.py` | A* on walkable tiles with line-of-sight path smoothing, plus nearest walkable and adjacent-tile helpers. |
+| `stats/` | Game statistics into PostgreSQL: the recorder fed by the simulation's observer calls, sessions and engagement from `client:hello` and `client:heartbeat`, the memory buffer, disk spool and replay, derived statistics and retention, the Foundry migration runner. See [statistics.md](statistics.md). |
 
 ### Robot instruction rules
 
@@ -86,6 +90,7 @@ window or losing the connection cannot lose items. Covered by `tests/test_invent
 | `game/scenes/MeadowScene.ts` | Phaser scene: tiles, objects, robot and animals, smooth interpolation, camera follow, pinch and wheel zoom, context-sensitive cursors, click and long-press input, placement ghosts, gathering beam effects. |
 | `game/pixelArt.ts` | Every sprite, icon and cursor is drawn in code at start-up (no image files): `generateAllPixelAssets`, `registerEntityAnimations`, `buildCssCursorUrls`. |
 | `game/net/WorldSocket.ts` | WebSocket client with reconnect back-off and a 15 s ping; uses `wss:` on HTTPS pages, same host. |
+| `game/net/presence.ts` | The statistics hello and 30 s engagement heartbeat: anonymous browser and tab ids, visibility, time since the last input. |
 | `game/types.ts` | Message and state types shared by the scene and the HUD. |
 | `components/CompactTaskQueue.tsx` | The vertically centred queue on the left: countdowns, numbered pending items, hover controls. |
 | `components/TaskQueueBar.tsx` | The queue summary bar. |
@@ -103,3 +108,5 @@ window or losing the connection cannot lose items. Covered by `tests/test_invent
   API and the WebSocket without mixed content.
 - State is in the API's memory and shared by all clients; there is no persistence. Redeploying the
   API resets the world; redeploying the game does not.
+- Statistics run beside the simulation and can never stop it: without database settings they are
+  off, and when PostgreSQL is down records wait on the API's volume (see [statistics.md](statistics.md)).

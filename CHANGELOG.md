@@ -2,6 +2,11 @@
 
 What changed in LuxGame for the people who play and test it. Newest first.
 
+## 0.0.5 - 2026-12-09
+
+- The game now keeps statistics of play: what LuxBot was asked to do and how it went, every item gathered, made, used or moved, what was built, where LuxBot travelled, and how long players spent playing. Nothing about the game itself changes, and nothing is shown yet.
+- Statistics never get in the way of playing: if the statistics database is down or slow, the game carries on and catches up later, and any gap is recorded.
+
 ## 0.0.4 - 2026-12-09
 
 - The game and the simulation now run as two separate services. Updating only the look or the interface of the game no longer resets the world.

@@ -10,6 +10,7 @@
       "/package-lock.json",
       "/tsconfig.json",
       "/vite.config.ts",
+      "/VERSION",
       "/Dockerfile.game",
       "/.dockerignore",
       "/luxrail.json"

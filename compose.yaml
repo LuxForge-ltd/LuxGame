@@ -1,15 +1,39 @@
-# The LuxRail layout on one machine: the game on http://localhost:3000, the API private to the
-# compose network. Used for the container checks before a pull request:
-#   docker compose up --build -d
+# The LuxRail layout on one machine: the game on http://localhost:3000, the API and PostgreSQL
+# private to the compose network. Used for the container checks before a pull request:
+#   LUXFORGE_FEED_TOKEN=<feed token> docker compose up --build -d
 #   python scripts/smoke_check.py http://localhost:3000
-#   docker compose down
+#   docker compose down -v
+# Here the API applies the statistics migration itself (LUXGAME_STATS_AUTO_MIGRATE); on LuxRail it
+# is applied only by the explicit command in docs/deployment.md.
 services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: luxgame
+      POSTGRES_USER: luxgame
+      POSTGRES_PASSWORD: luxgame-local-only
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "luxgame", "-d", "luxgame"]
+      interval: 2s
+      retries: 30
   api:
     build:
       context: .
       dockerfile: Dockerfile.api
+      secrets:
+        - LUXFORGE_FEED_TOKEN
     environment:
       PORT: "8080"
+      LUXGAME_DB_HOST: postgres
+      LUXGAME_DB_NAME: luxgame
+      LUXGAME_DB_USER: luxgame
+      LUXGAME_DB_PASSWORD: luxgame-local-only
+      LUXGAME_STATS_AUTO_MIGRATE: "1"
+    volumes:
+      - stats-spool:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
   game:
     build:
       context: .
@@ -21,3 +45,8 @@ services:
       - "3000:8080"
     depends_on:
       - api
+volumes:
+  stats-spool:
+secrets:
+  LUXFORGE_FEED_TOKEN:
+    environment: LUXFORGE_FEED_TOKEN

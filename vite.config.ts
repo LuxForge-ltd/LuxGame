@@ -4,8 +4,16 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+// The game version, sent to the server with each connection's statistics hello.
+const gameVersion = fs.existsSync(path.resolve(__dirname, 'VERSION'))
+  ? fs.readFileSync(path.resolve(__dirname, 'VERSION'), 'utf8').trim()
+  : 'dev';
+
 export default defineConfig(() => {
   return {
+    define: {
+      __LUXGAME_VERSION__: JSON.stringify(gameVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),

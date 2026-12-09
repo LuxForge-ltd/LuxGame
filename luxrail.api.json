@@ -5,6 +5,9 @@
     "watchPatterns": [
       "/backend/**",
       "/requirements.txt",
+      "/requirements.lock",
+      "/VERSION",
+      "/deploy/api-start.sh",
       "/Dockerfile.api",
       "/.dockerignore",
       "/luxrail.api.json"
