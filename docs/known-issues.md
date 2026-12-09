@@ -1,0 +1,33 @@
+# Known issues and open questions
+
+Found while bringing the AI Studio export up on JOYEUSE on 2026-12-09. None of these changes
+gameplay; they are recorded here instead of being fixed speculatively.
+
+## Fixed in 0.0.1
+
+- `npm install` failed: the unused `esbuild ^0.25` dev dependency conflicted with Vite 8's peer
+  range. It was removed and a `package-lock.json` added.
+- `npm run dev` failed on Windows: `server.ts` looked only for `.venv/bin/python` and `python3`.
+  It now uses `.venv\Scripts\python.exe` and `python` on Windows.
+- `npm start` set `NODE_ENV` with POSIX syntax. It now passes `--production`.
+
+## Open
+
+- **One shared world.** Every visitor controls the same robot and sees the same state. Fine for a
+  protected prototype; it matters before wider testing.
+- **No persistence.** A restart or deploy resets the world (intended for now).
+- **Unseeded randomness.** Animal wandering uses Python's global `random`, so runs are not
+  reproducible. Robot rules do not depend on it.
+- **Leftovers from AI Studio.** `@google/genai` and `dotenv` are installed but unused; `.env.example`
+  documents `GEMINI_API_KEY` and `APP_URL`, which nothing reads; `metadata.json` and the package
+  name `react-example` are AI Studio's; `bun.lock` remains beside `package-lock.json` (npm is used
+  here).
+- **Bundle size.** The frontend is one 1.5 MB script (Phaser); no code splitting.
+- **Warnings.** Vite warns about `__dirname` in `vite.config.ts`, and `http-proxy` triggers Node's
+  `util._extend` deprecation warning.
+- **External fonts.** `index.html` loads DM Sans and Outfit from Google Fonts.
+- **Internet path after sign-in.** The WebSocket works on the LAN through Nginx Proxy Manager.
+  From the internet, Cloudflare Access gates the name; play after signing in is not yet
+  confirmed. See [deployment.md](deployment.md).
+- **Plain HTTP on the LAN.** `http://luxgame.luxforge.dev` is served without a redirect to HTTPS,
+  because the Nginx Proxy Manager catch-all does not force SSL.

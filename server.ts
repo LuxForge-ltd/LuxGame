@@ -6,20 +6,27 @@ import express from 'express';
 import httpProxy from 'http-proxy';
 import { createServer as createViteServer } from 'vite';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
 const PYTHON_PORT = Number(process.env.PYTHON_PORT || 8765);
 const PYTHON_TARGET = `http://127.0.0.1:${PYTHON_PORT}`;
-const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_PROD = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
+
+const IS_WINDOWS = process.platform === 'win32';
+// Windows venvs keep the interpreter in Scripts\python.exe, POSIX ones in bin/python.
+const VENV_PYTHON_PARTS = IS_WINDOWS ? ['Scripts', 'python.exe'] : ['bin', 'python'];
+const VENV_PIP_PARTS = IS_WINDOWS ? ['Scripts', 'pip.exe'] : ['bin', 'pip'];
+// On Windows `python3` is usually the Microsoft Store stub, so use `python`.
+const SYSTEM_PYTHON = process.env.PYTHON || (IS_WINDOWS ? 'python' : 'python3');
 
 let pythonProc: ChildProcess | null = null;
 let shuttingDown = false;
 
 function resolvePythonExecutable(): string {
-  const venvPython = path.resolve(process.cwd(), '.venv', 'bin', 'python');
+  const venvPython = path.resolve(process.cwd(), '.venv', ...VENV_PYTHON_PARTS);
   if (fs.existsSync(venvPython)) {
     return venvPython;
   }
-  return 'python3';
+  return SYSTEM_PYTHON;
 }
 
 function hasRequiredPythonDeps(pythonBin: string): boolean {
@@ -41,12 +48,12 @@ async function ensurePythonEnvironment(): Promise<string> {
   }
 
   const venvDir = path.resolve(process.cwd(), '.venv');
-  const venvPython = path.join(venvDir, 'bin', 'python');
-  const venvPip = path.join(venvDir, 'bin', 'pip');
+  const venvPython = path.join(venvDir, ...VENV_PYTHON_PARTS);
+  const venvPip = path.join(venvDir, ...VENV_PIP_PARTS);
 
   console.log('[server] Bootstrapping Python virtual environment for FastAPI...');
   if (!fs.existsSync(venvPython)) {
-    execFileSync('python3', ['-m', 'venv', '--without-pip', venvDir], {
+    execFileSync(SYSTEM_PYTHON, ['-m', 'venv', '--without-pip', venvDir], {
       cwd: process.cwd(),
       stdio: 'inherit',
     });
@@ -189,7 +196,9 @@ async function bootstrap(): Promise<void> {
   process.on('SIGTERM', cleanup);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`[server] Creature Sandbox listening on http://0.0.0.0:${PORT} (FastAPI proxy -> ${PYTHON_TARGET})`);
+    console.log(
+      `[server] LuxGame listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'}, FastAPI proxy -> ${PYTHON_TARGET})`
+    );
   });
 }
 
