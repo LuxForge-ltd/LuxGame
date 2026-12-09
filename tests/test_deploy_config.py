@@ -64,7 +64,8 @@ def test_each_service_watches_its_own_build_inputs():
     for path in ["src/App.tsx", "index.html", "server.ts", "package.json", "package-lock.json",
                  "tsconfig.json", "vite.config.ts", "Dockerfile.game", ".dockerignore", "luxrail.json"]:
         assert matches(game, path), path
-    for path in ["backend/main.py", "backend/inventory.py", "requirements.txt", "Dockerfile.api",
+    for path in ["backend/main.py", "backend/stats/writer.py", "backend/stats/migrations/0001_statistics.sql",
+                 "requirements.txt", "requirements.lock", "Dockerfile.api",
                  ".dockerignore", "luxrail.api.json"]:
         assert matches(api, path), path
 
@@ -74,6 +75,6 @@ def test_every_file_the_api_image_copies_is_watched():
     for line in (ROOT / "Dockerfile.api").read_text(encoding="utf-8").splitlines():
         if line.startswith("COPY "):
             copied.extend(line.split()[1:-1])
-    assert copied == ["requirements.txt", "backend"]
-    assert matches(API["build"]["watchPatterns"], "requirements.txt")
-    assert matches(API["build"]["watchPatterns"], "backend/x.py")
+    assert copied == ["requirements.lock", "VERSION", "backend", "deploy/api-start.sh"]
+    for path in ["requirements.lock", "VERSION", "backend/x.py", "deploy/api-start.sh"]:
+        assert matches(API["build"]["watchPatterns"], path), path

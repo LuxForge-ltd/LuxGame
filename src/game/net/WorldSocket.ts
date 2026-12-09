@@ -10,6 +10,7 @@ import type {
   WorldDeltaMessage,
   WorldInitMessage,
 } from '../types';
+import { Presence } from './presence';
 
 export interface WorldSocketHandlers {
   onStatusChange: (status: ConnectionStatus) => void;
@@ -29,9 +30,11 @@ export class WorldSocket {
   private reconnectAttempt = 0;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
+  private presence: Presence;
 
   constructor(handlers: WorldSocketHandlers) {
     this.handlers = handlers;
+    this.presence = new Presence((msg) => this.send(msg));
   }
 
   public connect(): void {
@@ -47,6 +50,7 @@ export class WorldSocket {
     socket.onopen = () => {
       this.reconnectAttempt = 0;
       this.handlers.onStatusChange('connected');
+      this.presence.connected();
       this.pingTimer = window.setInterval(() => {
         if (this.ws?.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({ type: 'ping' }));
@@ -186,6 +190,7 @@ export class WorldSocket {
   public destroy(): void {
     this.closedByUser = true;
     this.clearTimers();
+    this.presence.stop();
     if (this.ws) {
       this.ws.close();
       this.ws = null;

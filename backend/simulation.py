@@ -1,5 +1,6 @@
 """Authoritative server-side world simulation, timed robot instruction queue, and animal AI."""
 
+import logging
 import math
 import random
 import time
@@ -38,6 +39,8 @@ from .storage import (
     StorageContainer,
     clean_name,
 )
+
+_log = logging.getLogger(__name__)
 
 ROBOT_SPEED_PX = 64.0
 TICK_HZ = 20.0
@@ -293,6 +296,23 @@ class WorldSimulation:
                 )
             )
 
+        # Statistics observer (backend.stats). It is only told what happened and can never
+        # change or stop gameplay: every call goes through _emit, which swallows its errors.
+        self.observer: Any = None
+        self._end_context: Optional[str] = None
+
+    def _emit(self, event: str, *args: Any) -> None:
+        observer = self.observer
+        if observer is None:
+            return
+        try:
+            getattr(observer, event)(self, *args)
+        except Exception:  # noqa: BLE001 - statistics must never interrupt the simulation
+            try:
+                observer.failed(event)
+            except Exception:  # noqa: BLE001
+                _log.debug("statistics observer failed on %s", event)
+
     def _next_task_id(self) -> str:
         tid = f"task_{self._next_task_num}"
         self._next_task_num += 1
@@ -314,12 +334,15 @@ class WorldSimulation:
         """All-or-nothing: every input is checked before any unit is used."""
         if inv.consume(self.robot_inventory, cost):
             self.world_dirty = True
+            self._emit("items_consumed", cost)
             return True
         return False
 
     def _give_to_robot(self, item: str, qty: int) -> int:
         """Put produced items in the robot's inventory; any excess drops at its feet. Returns dropped."""
         added = inv.insert(self.robot_inventory, item, qty)
+        if added:
+            self._emit("items_manufactured", item, added, "robot", "robot")
         left = qty - added
         if left > 0:
             left -= self._spill_to_ground(item, left, self._robot_tile())
@@ -350,6 +373,7 @@ class WorldSimulation:
         return self.active_task is not None or len(self.pending_tasks) > 0
 
     def _record_outcome(self, task: TaskItem, status: str, reason: Optional[str] = None) -> None:
+        self._emit("task_outcome", task, status, reason)
         task.status = status
         if reason:
             task.blocked_reason = reason
@@ -415,6 +439,7 @@ class WorldSimulation:
             "summary": summary,
         }
         self.activity_history.insert(0, entry)
+        self._emit("history_entry", task, entry)
         if len(self.activity_history) > MAX_HISTORY_ENTRIES:
             del self.activity_history[MAX_HISTORY_ENTRIES:]
         self.world_dirty = True
@@ -766,6 +791,7 @@ class WorldSimulation:
                 self._record_outcome(task, "blocked", "No clear path to target")
                 return None
             self.pending_tasks.append(task)
+        self._emit("task_issued", task)
         return task
 
     def _can_reach_target(self, target_tx: int, target_ty: int, allow_adjacent: bool) -> bool:
@@ -1140,16 +1166,21 @@ class WorldSimulation:
 
     def clear_pending_tasks(self) -> None:
         for task in self.pending_tasks:
+            self._emit("task_dropped", task, "queue_cleared")
             if self.last_quick_gather_task_id == task.id:
                 self.last_quick_gather_task_id = None
         self.pending_tasks.clear()
 
     def clear_all_tasks(self) -> None:
         """Clear entire queue (active + pending) without removing any already gathered materials."""
-        for task in self.pending_tasks:
-            self._record_outcome(task, "cancelled")
-        self.pending_tasks.clear()
-        self._cancel_active_task_cleanly()
+        self._end_context = "queue_cleared"
+        try:
+            for task in self.pending_tasks:
+                self._record_outcome(task, "cancelled")
+            self.pending_tasks.clear()
+            self._cancel_active_task_cleanly()
+        finally:
+            self._end_context = None
         self.last_quick_gather_task_id = None
 
     def _advance_queue(self) -> None:
@@ -1181,6 +1212,7 @@ class WorldSimulation:
             task.yielded_units += added
             if added:
                 self.world_dirty = True
+                self._emit("items_gathered", task, mat_name, added)
             if added < delta_units:
                 # The yield that did not fit was never taken from the resource.
                 task.payload["inventoryFull"] = True
@@ -1332,6 +1364,7 @@ class WorldSimulation:
             dtx = int(task.payload.get("destTx", task.tx))
             dty = int(task.payload.get("destTy", task.ty))
             obj = self.carrying_object
+            origin = self.carrying_origin
             if obj is not None:
                 if self.world.can_place_object(
                     obj.kind,
@@ -1358,6 +1391,8 @@ class WorldSimulation:
             self.work_target = None
             self.world_dirty = True
             if obj is not None:
+                if origin is not None and (obj.tx, obj.ty) != origin:
+                    self._emit("world_changed", task, "relocated", obj.kind, obj.id, origin, (obj.tx, obj.ty))
                 self._record_activity_history(
                     task=task,
                     action="Relocated",
@@ -1420,7 +1455,8 @@ class WorldSimulation:
             if not self.world.can_place_object(kind, entry["layer"], task.tx, task.ty, edge_side=edge_side):
                 return
             if self._consume_materials(entry.get("cost", {})):
-                self.world.add_object(kind, task.tx, task.ty, edge_side=edge_side)
+                built = self.world.add_object(kind, task.tx, task.ty, edge_side=edge_side)
+                self._emit("world_changed", task, "constructed", kind, built.id, None, (task.tx, task.ty))
                 self._record_activity_history(
                     task=task,
                     action="Built",
@@ -1448,7 +1484,7 @@ class WorldSimulation:
             attach_x = -2.5 if len(existing_hosted) == 0 else 2.5
             attach_y = -4.0
             if self._consume_materials(entry.get("cost", {})):
-                self.world.add_object(
+                placed = self.world.add_object(
                     kind,
                     task.tx,
                     task.ty,
@@ -1456,6 +1492,7 @@ class WorldSimulation:
                     attach_x=attach_x,
                     attach_y=attach_y,
                 )
+                self._emit("world_changed", task, "placed", kind, placed.id, None, (task.tx, task.ty))
                 self._record_activity_history(
                     task=task,
                     action="Placed",
@@ -1475,6 +1512,7 @@ class WorldSimulation:
                 obj_kind = obj.kind
                 obj_label = obj.label
                 self.world.remove_object(obj_id)
+                self._emit("world_changed", task, "removed", obj_kind, obj_id, (obj.tx, obj.ty), None)
                 self._record_activity_history(
                     task=task,
                     action="Removed",
@@ -1548,6 +1586,7 @@ class WorldSimulation:
                 animal.idle_timer -= dt
                 if animal.idle_timer <= 0.0:
                     self._pick_animal_wander_target(animal)
+        self._emit("stepped", dt)
 
     # ---- physical inventory and storage ------------------------------------------------------
     # Every player intent below is validated here and runs through the shared operations in
@@ -1626,9 +1665,16 @@ class WorldSimulation:
         """Place newly produced items that did not fit on the robot in piles on the tile."""
         left = qty
         for pile in self._piles_for(item, tile):
-            left -= inv.insert(pile.inventory, item, left)
+            n = inv.insert(pile.inventory, item, left)
+            if n:
+                self._emit("items_manufactured", item, n, "pile", pile.inventory.id)
+            left -= n
         while left > 0:
-            left -= inv.insert(self._new_pile(*tile).inventory, item, left)
+            pile = self._new_pile(*tile)
+            n = inv.insert(pile.inventory, item, left)
+            if n:
+                self._emit("items_manufactured", item, n, "pile", pile.inventory.id)
+            left -= n
         self.world_dirty = True
         return qty - left
 
@@ -1643,6 +1689,7 @@ class WorldSimulation:
             )
             if n <= 0:
                 break
+            self._emit("items_moved", item, n, "robot", "robot", "pile", pile.inventory.id)
             moved += n
         self._prune_piles()
         return moved
@@ -1717,6 +1764,8 @@ class WorldSimulation:
             result["notice"] = "Items move between LuxBot and one storage at a time"
             return
         moved = inv.transfer(src, dst, item, qty, from_slot=from_slot, to_slot=to_slot, all_but_one=all_but_one)
+        if moved:
+            self._emit("items_moved", item, moved, src_kind, src.id, dst_kind, dst.id)
         self._prune_piles()
         result.update(ok=moved > 0, moved=moved, item=item)
         if moved == 0:
@@ -1736,6 +1785,10 @@ class WorldSimulation:
         box = self.containers[cid].inventory
         src, dst = (self.robot_inventory, box) if direction == "give" else (box, self.robot_inventory)
         moved = inv.transfer_all(src, dst, matching=msg.get("matching") is True, all_but_one=msg.get("allButOne") is True)
+        src_kind, dst_kind = ("robot", "storage") if direction == "give" else ("storage", "robot")
+        for moved_item, n in moved.items():
+            if n:
+                self._emit("items_moved", moved_item, n, src_kind, src.id, dst_kind, dst.id)
         total = sum(moved.values())
         result.update(ok=total > 0, moved=total, items=moved)
         if total == 0:
@@ -1799,6 +1852,8 @@ class WorldSimulation:
         qty = slot.qty if qty is None or qty <= 0 else qty
         item = slot.item
         moved = inv.transfer(pile.inventory, self.robot_inventory, item, qty, from_slot=0, to_slot=self._int(msg.get("toSlot")))
+        if moved:
+            self._emit("items_moved", item, moved, "ground", pile.inventory.id, "robot", "robot")
         self._prune_piles()
         result.update(ok=moved > 0, moved=moved, item=item)
         if moved == 0:

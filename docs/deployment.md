@@ -14,8 +14,8 @@ a build device (JOYEUSE first), and LuxRail's own image build is part of the dep
 | Services | `luxgame` (the game) and `api` (the simulation), both from GitHub `LuxForge-ltd/LuxGame` branch `Dev`; new commits deploy automatically, each service only when its watch paths change |
 | Settings as code | `luxgame`: `luxrail.json` (`Dockerfile.game`, health `/healthz`, one replica). `api`: `luxrail.api.json`, selected with the service's config file path (`Dockerfile.api`, health `/api/health`, one replica, singleton, no overlap, 5 s draining) |
 | Port | 8080 for both: LuxRail sets `PORT=8080` and each listens on it; the domain targets the game's 8080 |
-| Variables | `luxgame`: `API_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8080` (resolves to `http://api.internal:8080`). `api`: none yet. No secrets |
-| Volumes and databases | None yet: state is in the API's memory and resets when the API redeploys |
+| Variables | `luxgame`: `API_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8080` (resolves to `http://api.internal:8080`). `api`: none yet; from 0.0.5 the statistics variables below |
+| Volumes and databases | None yet: state is in the API's memory and resets when the API redeploys. From 0.0.5: PostgreSQL 17 for statistics and a volume on `api` for the statistics spool (below) |
 | Hostname | `luxgame.luxforge.dev`, a custom domain on `luxgame` only; `api` has no public domain |
 
 One replica and `singleton` matter for `api`: the world lives in its process, so two copies would be
@@ -73,6 +73,44 @@ luxrail variables set 'API_URL=http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8080' -s l
 
 Then merge the 0.0.4 pull request: `luxgame` rebuilds from `Dockerfile.game` and proxies to `api`.
 Rollback: redeploy the previous `luxgame` deployment (the all-in-one image, which ignores `API_URL`).
+
+## Statistics (from 0.0.5)
+
+The 0.0.5 API image installs Foundry from the private LuxForge feed and records statistics into
+PostgreSQL (see [statistics.md](statistics.md)). Until the steps below are done the API runs
+exactly as before and its health shows `statistics: disabled`, except for step 1: **the api image
+cannot build without the feed token**, so set it before merging 0.0.5 into `Dev`. Each step needs
+the operator's go; the migration (step 5) needs its own explicit approval.
+
+1. Feed token (the operator; never committed, never printed). A sealed variable reaches the build
+   as the BuildKit secret of the same name:
+   `luxrail variables set LUXFORGE_FEED_TOKEN=<token> -s api`, then seal it in the console
+   (**Variables**, the variable's menu, **Seal**).
+2. PostgreSQL 17, private to the project: `luxrail add -d postgres` (service `Postgres`).
+3. The spool volume on `api` (one volume per service; the image's spool is `/data/stats-spool`
+   and stays under 900 MB plus a small gap file): `luxrail volume add --mount /data -s api`.
+   If the API cannot write there (health shows `spool: unavailable`), set **Run as user** to `0`:
+   the start script then gives the spool to the `luxgame` account and drops to it.
+4. Variables on `api`:
+
+   ```powershell
+   luxrail variables set 'LUXGAME_DB_HOST=${{Postgres.PGHOST}}' 'LUXGAME_DB_PORT=${{Postgres.PGPORT}}' `
+     'LUXGAME_DB_NAME=${{Postgres.PGDATABASE}}' 'LUXGAME_DB_USER=${{Postgres.PGUSER}}' `
+     'LUXGAME_DB_PASSWORD=${{Postgres.PGPASSWORD}}' -s api
+   ```
+
+   The API now starts recording into its spool and reports `database: migration_pending`.
+5. Apply the migration, once, with Foundry's runner inside the running API:
+
+   ```powershell
+   'python -m backend.stats.schema status' | luxrail ssh -s api
+   'python -m backend.stats.schema migrate' | luxrail ssh -s api
+   ```
+
+   Health then shows `database: connected` and the spool drains into PostgreSQL.
+
+Deploys never apply migrations. `luxrail connect Postgres` opens `psql` for checks, for example
+`SELECT status, count(*) FROM luxgame.timeline_integrity GROUP BY 1`.
 
 ## Day to day
 
