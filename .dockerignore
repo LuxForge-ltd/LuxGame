@@ -1,0 +1,15 @@
+.git
+.github
+.claude
+.venv
+node_modules
+dist
+coverage
+**/__pycache__
+**/*.pyc
+.env*
+!.env.example
+*.log
+tests
+scripts
+docs
