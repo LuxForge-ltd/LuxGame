@@ -52,7 +52,7 @@ WATER_GROUNDS = {"water"}
 
 # Solid object kinds per upper layer
 SOLID_BIOME_KINDS = {"tree", "rock", "berry_bush"}
-SOLID_MANUFACTURED_KINDS = {"workbench", "stone_lantern"}
+SOLID_MANUFACTURED_KINDS = {"workbench", "stone_lantern", "storage_box"}
 WALKABLE_MANUFACTURED_KINDS = {"stone_paving", "wood_bridge", "wood_deck"}
 SOLID_HOST_KINDS = {"wood_table", "garden_bench", "display_shelf"}
 SOLID_EDGE_KINDS = {"wood_fence", "stone_wall"}  # wood_gate is passable
@@ -225,6 +225,14 @@ OBJECT_METADATA: Dict[str, Dict[str, Any]] = {
         "description": "Compact gravitational crafting bench for refining logs, stone, and berries.",
         "relocatable": True,
         "removable": True,
+    },
+    "storage_box": {
+        "layer": "manufactured",
+        "label": "Storage Box",
+        "description": "Sturdy timber box with its own inventory. LuxBot must stand beside it to load or unload.",
+        "relocatable": True,
+        "removable": False,
+        "storage": True,
     },
     "stone_lantern": {
         "layer": "manufactured",
@@ -489,6 +497,22 @@ class LayeredWorld:
             label=cup_meta["label"],
             description=cup_meta["description"],
         )
+
+        # Test storage boxes near the spawn path, until boxes can be crafted
+        from .storage import STARTER_CONTAINERS
+
+        box_meta = OBJECT_METADATA["storage_box"]
+        for btx, bty, _name, _color, _cap in STARTER_CONTAINERS:
+            box_id = self._next_id("storage_box")
+            self.objects[box_id] = WorldObject(
+                id=box_id,
+                kind="storage_box",
+                layer="manufactured",
+                tx=btx,
+                ty=bty,
+                label=box_meta["label"],
+                description=box_meta["description"],
+            )
 
     def in_active_bounds(self, tx: int, ty: int) -> bool:
         return (

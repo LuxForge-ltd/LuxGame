@@ -1636,7 +1636,7 @@ export function registerEntityAnimations(scene: Phaser.Scene): void {
 }
 
 export function buildPixelIconDataUrls(scene: Phaser.Scene): PixelIconMap {
-  const keyMap: Record<keyof PixelIconMap, string> = {
+  const keyMap: Partial<Record<keyof PixelIconMap, string>> = {
     axe: 'cursor_axe',
     pickaxe: 'cursor_pickaxe',
     basket: 'cursor_basket',
@@ -1649,7 +1649,7 @@ export function buildPixelIconDataUrls(scene: Phaser.Scene): PixelIconMap {
   const result: PixelIconMap = {};
   (Object.keys(keyMap) as (keyof PixelIconMap)[]).forEach((iconKey) => {
     const texKey = keyMap[iconKey];
-    if (!scene.textures.exists(texKey)) return;
+    if (!texKey || !scene.textures.exists(texKey)) return;
     const src = scene.textures.get(texKey).getSourceImage() as HTMLCanvasElement | undefined;
     if (!src) return;
     const out = document.createElement('canvas');
@@ -1661,6 +1661,19 @@ export function buildPixelIconDataUrls(scene: Phaser.Scene): PixelIconMap {
     ctx.drawImage(src, 0, 0);
     result[iconKey] = out.toDataURL('image/png');
   });
+  // LuxBot's idle front frame (18x20) for the robot inventory button
+  if (scene.textures.exists('entity_robot')) {
+    const src = scene.textures.get('entity_robot').getSourceImage() as HTMLCanvasElement | undefined;
+    const out = document.createElement('canvas');
+    out.width = 18;
+    out.height = 20;
+    const ctx = out.getContext('2d');
+    if (src && ctx) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(src, 0, 0, 18, 20, 0, 0, 18, 20);
+      result.robot = out.toDataURL('image/png');
+    }
+  }
   return result;
 }
 

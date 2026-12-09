@@ -44,3 +44,42 @@ def test_world_init_ping_and_quick_gather():
         assert queued and queued[0]["duration"] == 5.0
 
         ws.send_json({"type": "task:clear", "clearAll": True})
+
+
+def test_inventory_protocol_and_storage_approach_leave_the_queue_alone():
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        init = ws.receive_json()
+        for key in ("inventory", "containers", "piles"):
+            assert key in init
+        assert init["catalog"]["items"]["logs"]["stack"] == 100
+        assert len(init["catalog"]["containerColors"]) == 10
+        assert init["inventory"]["capacity"] == 27
+        box = init["containers"][0]
+
+        # Opening a box from far away walks an idle LuxBot over; it never creates a task
+        ws.send_json({"type": "storage:approach", "containerId": box["id"], "clientRef": 7})
+        result = recv_until(ws, {"inventory:result"})
+        assert result["ok"] and result["clientRef"] == 7
+        assert result.get("travelling") or result.get("inReach")
+
+        # A resource click right after still queues normally
+        sx, sy = PLAYER_SPAWN_TILE
+        tree = min(
+            (o for o in init["map"]["objects"] if o["kind"] == "tree"),
+            key=lambda o: abs(o["tx"] - sx) + abs(o["ty"] - sy),
+        )
+        ws.send_json({"type": "gather:quick", "tx": tree["tx"], "ty": tree["ty"], "objectId": tree["id"]})
+        for _ in range(200):
+            msg = recv_until(ws, {"state:update", "task:rejected"})
+            assert msg["type"] == "state:update", msg
+            if [t for t in msg["taskQueue"] if t["payload"].get("objectId") == tree["id"]]:
+                break
+        else:
+            raise AssertionError("gather was not queued after opening storage")
+
+        # Storage while busy is refused with a notice, and the queue is untouched
+        ws.send_json({"type": "storage:approach", "containerId": box["id"]})
+        result = recv_until(ws, {"inventory:result"})
+        if not result.get("inReach"):
+            assert not result["ok"] and "busy" in result["notice"]
+        ws.send_json({"type": "task:clear", "clearAll": True})

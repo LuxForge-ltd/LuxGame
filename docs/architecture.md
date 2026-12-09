@@ -21,9 +21,11 @@ backend/simulation.py, world_map.py, pathfinding.py
 
 | Module | Responsibility |
 | --- | --- |
-| `main.py` | FastAPI app. `GET /api/health`; `/ws` sends `world:init` on connect, then `state:update` every tick and `world:delta` when the world changes. Handles client messages: `move_intent`, `gather:quick`, `task:enqueue`, `task:adjust_duration`, `task:reorder`, `task:cancel`, `task:clear`, `history:clear`, `animal:call`, `ping`. |
+| `main.py` | FastAPI app. `GET /api/health`; `/ws` sends `world:init` on connect, then `state:update` every tick and `world:delta` when the world changes. Handles client messages: `move_intent`, `gather:quick`, `task:enqueue`, `task:adjust_duration`, `task:reorder`, `task:cancel`, `task:clear`, `history:clear`, `animal:call`, `ping`, and the inventory messages listed below. |
 | `simulation.py` | `WorldSimulation`: the robot, its instruction queue, gathering yields, crafting and building tasks, activity history, and animal wandering. All gameplay rules live here. |
 | `world_map.py` | `LayeredWorld`: a 32 x 26 tile map (16 px tiles) in 32 x 32 chunks with ground, objects, edges and hosted items. Content is data: `RAW_MAP_ROWS`, `OBJECT_METADATA`, `BUILD_CATALOG`, `PLANT_CATALOG`, `HOSTED_ITEM_CATALOG`, `PROCESS_RECIPES`, `ANIMAL_DEFINITIONS`. |
+| `inventory.py` | The shared slot inventory used by LuxBot, storage boxes and dropped piles: item catalogue and stack limits, insert (partial stacks first), transfer, rearrange, bulk transfer, consume, locks, filters and aggregation. Every operation checks before it changes anything, so a refused or partial move never loses or duplicates items. |
+| `storage.py` | Storage boxes (name, one of ten colours, filter, own inventory) and ground piles; the starter boxes and the interaction range. |
 | `pathfinding.py` | A* on walkable tiles with line-of-sight path smoothing, plus nearest walkable and adjacent-tile helpers. |
 
 ### Robot instruction rules
@@ -39,11 +41,36 @@ backend/simulation.py, world_map.py, pathfinding.py
 
 These rules are covered by `tests/test_robot_tasks.py`.
 
+### Physical inventory and storage
+
+Items exist only in physical places: LuxBot's 27 slots, a storage box, or a pile on the ground.
+`WorldSimulation.materials` is a read-only total of those places and is never stored.
+
+| Rule | Where |
+| --- | --- |
+| Each item has a stack limit (100 for basic resources); new items fill partial stacks first, then empty slots | `ITEM_CATALOG`, `inventory.insert` |
+| Gathering puts yields into LuxBot's inventory; when it is full the instruction ends early, records what was gathered with "Inventory full." and the queue moves on | `_finish_gather_inventory_full` |
+| Building and crafting take inputs only from LuxBot's inventory, check every input first, and drop outputs that do not fit at LuxBot's feet | `_has_materials`, `_consume_materials`, `_give_to_robot` |
+| Storage, drops and pick-ups need LuxBot within one tile (`INTERACTION_RANGE_TILES`); opening a box from afar walks an idle LuxBot there and never touches a busy queue | `storage:approach` |
+| Locks keep the last unit of an item in one inventory; all-but-one keeps one of each type in the source; neither applies when rearranging within one inventory | `Inventory.removable`, `inventory.rearrange` |
+| A box filter limits what can be put in, never what can be taken out; a mandatory filter layer is reserved for specialist containers | `Inventory.accepts` |
+
+Client messages, each answered with `inventory:result` (`ok`, `moved`, `notice`) and followed by a
+`world:delta`: `inventory:transfer`, `inventory:bulk`, `inventory:lock`, `inventory:drop`,
+`inventory:collect`, `storage:configure`, `storage:approach`. `world:init` and `world:delta`
+carry `inventory`, `containers` and `piles`. Split is held only in the browser: placing a split
+sends one transfer, which the server clamps to what is in the source slot then, so closing the
+window or losing the connection cannot lose items. Covered by `tests/test_inventory.py` and
+`tests/test_storage.py`.
+
 ## Frontend (`src/`)
 
 | File | Responsibility |
 | --- | --- |
-| `main.tsx`, `App.tsx` | React shell: the materials bar, menus, queue and history panels; owns the `WorldSocket`. |
+| `main.tsx`, `App.tsx` | React shell: navigation, menus, queue and history panels, inventory state; owns the `WorldSocket`. |
+| `components/MainNav.tsx` | The three pixel buttons: main menu (Save, Load and Settings shown as not yet available; Help), LuxBot's inventory, and the global overview. |
+| `components/inventory/InventoryWindows.tsx` | LuxBot, storage and global inventory windows: click, right-click, drag and touch-hold transfers, split, all-but-one and lock modes, bulk buttons, box name, colour and filter, drops onto the world. |
+| `pixel.css`, `game/itemArt.ts` | The shared pixel frame, button and slot styles (Pixelify Sans, bundled), and the item, interface and storage-box pixel art. |
 | `game/scenes/MeadowScene.ts` | Phaser scene: tiles, objects, robot and animals, smooth interpolation, camera follow, pinch and wheel zoom, context-sensitive cursors, click and long-press input, placement ghosts, gathering beam effects. |
 | `game/pixelArt.ts` | Every sprite, icon and cursor is drawn in code at start-up (no image files): `generateAllPixelAssets`, `registerEntityAnimations`, `buildCssCursorUrls`. |
 | `game/net/WorldSocket.ts` | WebSocket client with reconnect back-off and a 15 s ping; uses `wss:` on HTTPS pages, same host. |

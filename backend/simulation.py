@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import inventory as inv
+from .inventory import ITEM_CATALOG, ROBOT_SLOTS, Inventory
 from .pathfinding import find_nearest_adjacent_walkable, find_nearest_walkable, find_path
 from .world_map import (
     ACTIVE_BOUNDS,
@@ -26,6 +28,15 @@ from .world_map import (
     WorldObject,
     px_to_tile,
     tile_center_px,
+)
+from .storage import (
+    CONTAINER_COLORS,
+    COLOR_IDS,
+    INTERACTION_RANGE_TILES,
+    STARTER_CONTAINERS,
+    GroundPile,
+    StorageContainer,
+    clean_name,
 )
 
 ROBOT_SPEED_PX = 64.0
@@ -234,16 +245,24 @@ class WorldSimulation:
             state="idle",
         )
 
-        # Starter materials (no currency, no resource depletion)
-        self.materials: Dict[str, int] = {
-            "logs": 4,
-            "stone": 4,
-            "berries": 3,
-            "fibers": 0,
-            "planks": 4,
-            "cut_stone": 2,
-            "berry_press": 0,
-        }
+        # Physical stock: the robot's own 27 slots, storage boxes and piles on the ground.
+        # The global `materials` total is derived from these and never stored.
+        self.robot_inventory = Inventory(id="robot", kind="robot", capacity=ROBOT_SLOTS)
+        for item, qty in (("logs", 4), ("stone", 4), ("berries", 3), ("planks", 4), ("cut_stone", 2)):
+            inv.insert(self.robot_inventory, item, qty)
+        self.containers: Dict[str, StorageContainer] = {}
+        starter_by_tile = {(c[0], c[1]): c for c in STARTER_CONTAINERS}
+        for obj in self.world.objects.values():
+            if obj.kind == "storage_box":
+                _tx, _ty, name, color, capacity = starter_by_tile.get((obj.tx, obj.ty), (0, 0, "Storage Box", "natural", 18))
+                self.containers[obj.id] = StorageContainer(
+                    object_id=obj.id,
+                    name=name,
+                    color=color,
+                    inventory=Inventory(id=obj.id, kind="storage", capacity=capacity),
+                )
+        self.piles: Dict[str, GroundPile] = {}
+        self._next_pile_num = 1
 
         self.active_task: Optional[TaskItem] = None
         self.pending_tasks: List[TaskItem] = []
@@ -279,15 +298,33 @@ class WorldSimulation:
         self._next_task_num += 1
         return tid
 
+    @property
+    def materials(self) -> Dict[str, int]:
+        """Read-only global total of owned items: robot, storage boxes and ground piles."""
+        sources: List[Inventory] = [self.robot_inventory]
+        sources.extend(c.inventory for c in self.containers.values())
+        sources.extend(p.inventory for p in self.piles.values())
+        return inv.aggregate(sources)
+
     def _has_materials(self, cost: Dict[str, int]) -> bool:
-        return all(self.materials.get(k, 0) >= v for k, v in cost.items())
+        """Building and crafting draw only on what the robot carries (locks respected)."""
+        return inv.has_available(self.robot_inventory, cost)
 
     def _consume_materials(self, cost: Dict[str, int]) -> bool:
-        if not self._has_materials(cost):
-            return False
-        for k, v in cost.items():
-            self.materials[k] = max(0, self.materials.get(k, 0) - v)
-        return True
+        """All-or-nothing: every input is checked before any unit is used."""
+        if inv.consume(self.robot_inventory, cost):
+            self.world_dirty = True
+            return True
+        return False
+
+    def _give_to_robot(self, item: str, qty: int) -> int:
+        """Put produced items in the robot's inventory; any excess drops at its feet. Returns dropped."""
+        added = inv.insert(self.robot_inventory, item, qty)
+        left = qty - added
+        if left > 0:
+            left -= self._spill_to_ground(item, left, self._robot_tile())
+        self.world_dirty = True
+        return qty - added
 
     def get_used_capacity_seconds(self) -> float:
         total = 0.0
@@ -383,7 +420,7 @@ class WorldSimulation:
         self.world_dirty = True
         return entry
 
-    def _record_gather_history(self, task: TaskItem, status: str) -> None:
+    def _record_gather_history(self, task: TaskItem, status: str, note: Optional[str] = None) -> None:
         mat_name = str(task.payload.get("material") or task.payload.get("resourceKind") or "resource")
         qty = int(task.yielded_units)
         meta = MATERIAL_HISTORY_META.get(mat_name)
@@ -394,6 +431,9 @@ class WorldSimulation:
             action = "Gathered"
             icon_kind = "interact"
             label = mat_name.replace("_", " ")
+        summary = None
+        if note:
+            summary = f"{action} {qty} {label} in {_format_duration_words(task.work_elapsed)}. {note}"
         self._record_activity_history(
             task=task,
             action=action,
@@ -402,7 +442,21 @@ class WorldSimulation:
             resource_label=label,
             quantity=qty,
             status=status,
+            summary=summary,
         )
+
+    def _finish_gather_inventory_full(self, task: TaskItem) -> None:
+        """End a gather cleanly when nothing more fits: keep what was gathered, move on."""
+        task.duration = round(task.elapsed, 2)
+        if task.yielded_units > 0:
+            self._record_gather_history(task, status="completed", note="Inventory full.")
+        self._record_outcome(task, "blocked", "Inventory full")
+        if self.last_quick_gather_task_id == task.id:
+            self.last_quick_gather_task_id = None
+        self.work_target = None
+        self.active_task = None
+        self.robot.state = "idle"
+        self._advance_queue()
 
     def clear_history(self) -> None:
         if self.activity_history:
@@ -1123,9 +1177,13 @@ class WorldSimulation:
         total_should_yield = int(math.floor((task.elapsed + 1e-6) / interval))
         delta_units = total_should_yield - task.yielded_units
         if delta_units > 0:
-            self.materials[mat_name] = self.materials.get(mat_name, 0) + delta_units
-            task.yielded_units += delta_units
-            self.world_dirty = True
+            added = inv.insert(self.robot_inventory, mat_name, delta_units)
+            task.yielded_units += added
+            if added:
+                self.world_dirty = True
+            if added < delta_units:
+                # The yield that did not fit was never taken from the resource.
+                task.payload["inventoryFull"] = True
 
     def _step_active_task(self, dt: float) -> None:
         task = self.active_task
@@ -1224,6 +1282,12 @@ class WorldSimulation:
 
         if task.type == "gather":
             self._award_continuous_gather_yield(task)
+            material = task.payload.get("material")
+            if task.payload.get("inventoryFull") or (
+                material in ITEM_CATALOG and self.robot_inventory.room_for(material) <= 0
+            ):
+                self._finish_gather_inventory_full(task)
+                return
 
         if self.work_target is not None:
             self.work_target["progress"] = round(task.progress(), 3)
@@ -1326,7 +1390,7 @@ class WorldSimulation:
             recipe = RECIPE_LOOKUP.get(task.payload.get("recipe", ""))
             if recipe and self._consume_materials(recipe["input"]):
                 for mat_name, qty in recipe["output"].items():
-                    self.materials[mat_name] = self.materials.get(mat_name, 0) + qty
+                    self._give_to_robot(mat_name, int(qty))
                     meta = MATERIAL_HISTORY_META.get(mat_name)
                     if meta is not None:
                         action, icon_kind, singular, plural = meta
@@ -1485,6 +1549,322 @@ class WorldSimulation:
                 if animal.idle_timer <= 0.0:
                     self._pick_animal_wander_target(animal)
 
+    # ---- physical inventory and storage ------------------------------------------------------
+    # Every player intent below is validated here and runs through the shared operations in
+    # inventory.py. None of them adds, removes or changes an instruction in the task queue.
+
+    def _robot_tile(self) -> Tuple[int, int]:
+        return px_to_tile(self.robot.x, self.robot.y)
+
+    def _in_reach(self, tile: Optional[Tuple[int, int]]) -> bool:
+        if tile is None:
+            return False
+        rx, ry = self._robot_tile()
+        return max(abs(rx - tile[0]), abs(ry - tile[1])) <= INTERACTION_RANGE_TILES
+
+    def _container_object(self, container_id: str) -> Optional[WorldObject]:
+        obj = self.world.objects.get(container_id)
+        if obj is None and self.carrying_object is not None and self.carrying_object.id == container_id:
+            return self.carrying_object
+        return obj
+
+    def _container_tile(self, container_id: str) -> Optional[Tuple[int, int]]:
+        obj = self.world.objects.get(container_id)  # a box being carried is out of reach
+        return (obj.tx, obj.ty) if obj is not None else None
+
+    def _resolve_inventory(self, inv_id: Any) -> Optional[Tuple[Inventory, str, Optional[Tuple[int, int]]]]:
+        """(inventory, kind, tile) for an id; the robot's own inventory has no tile."""
+        if inv_id == "robot":
+            return self.robot_inventory, "robot", None
+        if isinstance(inv_id, str) and inv_id in self.containers:
+            return self.containers[inv_id].inventory, "storage", self._container_tile(inv_id)
+        if isinstance(inv_id, str) and inv_id in self.piles:
+            pile = self.piles[inv_id]
+            return pile.inventory, "ground", (pile.tx, pile.ty)
+        return None
+
+    def _inventory_name(self, inv_id: str) -> str:
+        if inv_id == "robot":
+            return self.robot.name
+        if inv_id in self.containers:
+            return self.containers[inv_id].name
+        return "The ground"
+
+    @staticmethod
+    def _plural(item: str) -> str:
+        return str(ITEM_CATALOG.get(item, {}).get("plural", item))
+
+    def _valid_drop_tile(self, tx: Any, ty: Any) -> bool:
+        return (
+            isinstance(tx, int)
+            and isinstance(ty, int)
+            and self.world.in_active_bounds(tx, ty)
+            and self.world.is_walkable_tile(tx, ty)
+        )
+
+    def _new_pile(self, tx: int, ty: int) -> GroundPile:
+        pid = f"pile_{self._next_pile_num}"
+        self._next_pile_num += 1
+        pile = GroundPile(inventory=Inventory(id=pid, kind="ground", capacity=1), tx=tx, ty=ty)
+        self.piles[pid] = pile
+        return pile
+
+    def _piles_for(self, item: str, tile: Tuple[int, int]) -> List[GroundPile]:
+        """Piles of this item on the tile with room left, then a fresh pile."""
+        found = [
+            p
+            for p in self.piles.values()
+            if (p.tx, p.ty) == tile and p.inventory.count(item) > 0 and p.inventory.room_for(item) > 0
+        ]
+        return found
+
+    def _prune_piles(self) -> None:
+        for pid in [pid for pid, p in self.piles.items() if p.inventory.is_empty()]:
+            del self.piles[pid]
+
+    def _spill_to_ground(self, item: str, qty: int, tile: Tuple[int, int]) -> int:
+        """Place newly produced items that did not fit on the robot in piles on the tile."""
+        left = qty
+        for pile in self._piles_for(item, tile):
+            left -= inv.insert(pile.inventory, item, left)
+        while left > 0:
+            left -= inv.insert(self._new_pile(*tile).inventory, item, left)
+        self.world_dirty = True
+        return qty - left
+
+    def _move_to_ground(self, from_slot: int, item: str, qty: int, tile: Tuple[int, int], all_but_one: bool) -> int:
+        """Drop from the robot onto a tile through the shared transfer, so locks hold."""
+        moved = 0
+        targets = self._piles_for(item, tile)
+        while moved < qty:
+            pile = targets.pop(0) if targets else self._new_pile(*tile)
+            n = inv.transfer(
+                self.robot_inventory, pile.inventory, item, qty - moved, from_slot=from_slot, all_but_one=all_but_one
+            )
+            if n <= 0:
+                break
+            moved += n
+        self._prune_piles()
+        return moved
+
+    def _refusal(self, src: Inventory, dst: Inventory, dst_id: str, item: str, all_but_one: bool) -> str:
+        if not dst.accepts(item):
+            return f"{self._inventory_name(dst_id)} does not accept {self._plural(item).lower()}"
+        if dst.room_for(item) <= 0:
+            return f"No room for {self._plural(item).lower()}"
+        if src.count(item) > 0 and src.removable(item, all_but_one) <= 0:
+            return f"The last {str(ITEM_CATALOG[item]['label']).lower()} stays"
+        return "Nothing moved"
+
+    def handle_inventory_command(self, msg: Dict[str, Any]) -> Dict[str, Any]:
+        """Validate and run one inventory or storage intent; returns the result for the sender."""
+        kind = str(msg.get("type", ""))
+        result: Dict[str, Any] = {"type": "inventory:result", "request": kind, "ok": False, "moved": 0, "notice": None}
+        handler = {
+            "inventory:transfer": self._cmd_transfer,
+            "inventory:bulk": self._cmd_bulk,
+            "inventory:lock": self._cmd_lock,
+            "inventory:drop": self._cmd_drop,
+            "inventory:collect": self._cmd_collect,
+            "storage:configure": self._cmd_configure,
+            "storage:approach": self._cmd_approach,
+        }.get(kind)
+        if handler is None:
+            result["notice"] = "Unknown request"
+            return result
+        handler(msg, result)
+        if result["ok"]:
+            self.world_dirty = True
+        return result
+
+    @staticmethod
+    def _int(value: Any) -> Optional[int]:
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    def _cmd_transfer(self, msg: Dict[str, Any], result: Dict[str, Any]) -> None:
+        src_ref = self._resolve_inventory(msg.get("from"))
+        dst_ref = self._resolve_inventory(msg.get("to"))
+        from_slot = self._int(msg.get("fromSlot"))
+        to_slot = self._int(msg.get("toSlot"))
+        qty = self._int(msg.get("qty"))
+        all_but_one = msg.get("allButOne") is True
+        if src_ref is None or dst_ref is None:
+            result["notice"] = "That storage is no longer there"
+            return
+        if from_slot is None or qty is None or qty <= 0:
+            result["notice"] = "Invalid amount"
+            return
+        src, src_kind, src_tile = src_ref
+        dst, dst_kind, dst_tile = dst_ref
+        for kind_, tile in ((src_kind, src_tile), (dst_kind, dst_tile)):
+            if kind_ != "robot" and not self._in_reach(tile):
+                result["notice"] = "Too far away. Move LuxBot next to it first"
+                return
+        if not (0 <= from_slot < src.capacity) or src.slots[from_slot] is None:
+            result["notice"] = "That slot is empty now"
+            return
+        item = src.slots[from_slot].item  # type: ignore[union-attr]
+
+        if src is dst:
+            if src_kind == "ground" or to_slot is None:
+                result["notice"] = "Invalid move"
+                return
+            moved = inv.rearrange(src, from_slot, to_slot, qty)
+            result.update(ok=moved > 0, moved=moved, notice=None if moved else "Cannot place it there")
+            return
+
+        if "robot" not in (src_kind, dst_kind) or dst_kind == "ground":
+            result["notice"] = "Items move between LuxBot and one storage at a time"
+            return
+        moved = inv.transfer(src, dst, item, qty, from_slot=from_slot, to_slot=to_slot, all_but_one=all_but_one)
+        self._prune_piles()
+        result.update(ok=moved > 0, moved=moved, item=item)
+        if moved == 0:
+            result["notice"] = self._refusal(src, dst, str(msg.get("to")), item, all_but_one)
+        elif moved < qty:
+            result["notice"] = f"Moved {moved} of {qty}; the rest stayed put"
+
+    def _cmd_bulk(self, msg: Dict[str, Any], result: Dict[str, Any]) -> None:
+        cid = msg.get("containerId")
+        direction = msg.get("direction")
+        if not isinstance(cid, str) or cid not in self.containers or direction not in ("give", "receive"):
+            result["notice"] = "That storage is no longer there"
+            return
+        if not self._in_reach(self._container_tile(cid)):
+            result["notice"] = "Too far away. Move LuxBot next to it first"
+            return
+        box = self.containers[cid].inventory
+        src, dst = (self.robot_inventory, box) if direction == "give" else (box, self.robot_inventory)
+        moved = inv.transfer_all(src, dst, matching=msg.get("matching") is True, all_but_one=msg.get("allButOne") is True)
+        total = sum(moved.values())
+        result.update(ok=total > 0, moved=total, items=moved)
+        if total == 0:
+            result["notice"] = "Nothing to move" if src.is_empty() else "Nothing could move"
+
+    def _cmd_lock(self, msg: Dict[str, Any], result: Dict[str, Any]) -> None:
+        ref = self._resolve_inventory(msg.get("inventoryId"))
+        item = msg.get("item")
+        if ref is None or ref[1] == "ground" or not inv.is_item(item):
+            result["notice"] = "Cannot lock that"
+            return
+        target, kind_, tile = ref
+        if kind_ != "robot" and not self._in_reach(tile):
+            result["notice"] = "Too far away. Move LuxBot next to it first"
+            return
+        target.toggle_lock(str(item))
+        result.update(ok=True, locked=item in target.locks, item=item)
+
+    def _cmd_drop(self, msg: Dict[str, Any], result: Dict[str, Any]) -> None:
+        from_slot = self._int(msg.get("fromSlot"))
+        qty = self._int(msg.get("qty"))
+        robot = self.robot_inventory
+        if from_slot is None or qty is None or qty <= 0 or not (0 <= from_slot < robot.capacity):
+            result["notice"] = "Invalid amount"
+            return
+        slot = robot.slots[from_slot]
+        if slot is None:
+            result["notice"] = "That slot is empty now"
+            return
+        tx, ty = msg.get("tx"), msg.get("ty")
+        if self._valid_drop_tile(tx, ty) and self._in_reach((tx, ty)):  # type: ignore[arg-type]
+            tile = (int(tx), int(ty))  # type: ignore[arg-type]
+        else:
+            tile = self._robot_tile()
+            if not self._valid_drop_tile(*tile):
+                result["notice"] = "Nowhere to put it down here"
+                return
+        item = slot.item
+        moved = self._move_to_ground(from_slot, item, qty, tile, msg.get("allButOne") is True)
+        result.update(ok=moved > 0, moved=moved, item=item, tx=tile[0], ty=tile[1])
+        if moved == 0:
+            result["notice"] = f"The last {str(ITEM_CATALOG[item]['label']).lower()} stays"
+        elif moved < qty:
+            result["notice"] = f"Dropped {moved} of {qty}; the rest stayed with LuxBot"
+
+    def _cmd_collect(self, msg: Dict[str, Any], result: Dict[str, Any]) -> None:
+        pid = msg.get("pileId")
+        if not isinstance(pid, str) or pid not in self.piles:
+            result["notice"] = "Those items are gone"
+            return
+        pile = self.piles[pid]
+        if not self._in_reach((pile.tx, pile.ty)):
+            result["notice"] = "Too far away. Move LuxBot next to it first"
+            return
+        slot = pile.inventory.slots[0]
+        if slot is None:
+            self._prune_piles()
+            result["notice"] = "Those items are gone"
+            return
+        qty = self._int(msg.get("qty"))
+        qty = slot.qty if qty is None or qty <= 0 else qty
+        item = slot.item
+        moved = inv.transfer(pile.inventory, self.robot_inventory, item, qty, from_slot=0, to_slot=self._int(msg.get("toSlot")))
+        self._prune_piles()
+        result.update(ok=moved > 0, moved=moved, item=item)
+        if moved == 0:
+            result["notice"] = self._refusal(pile.inventory, self.robot_inventory, "robot", item, False)
+        elif moved < qty:
+            result["notice"] = f"Picked up {moved}; the rest stays on the ground"
+
+    def _cmd_configure(self, msg: Dict[str, Any], result: Dict[str, Any]) -> None:
+        cid = msg.get("containerId")
+        if not isinstance(cid, str) or cid not in self.containers:
+            result["notice"] = "That storage is no longer there"
+            return
+        if not self._in_reach(self._container_tile(cid)):
+            result["notice"] = "Too far away. Move LuxBot next to it first"
+            return
+        box = self.containers[cid]
+        if "name" in msg:
+            box.name = clean_name(msg.get("name")) or "Storage Box"
+        if "color" in msg:
+            if msg.get("color") not in COLOR_IDS:
+                result["notice"] = "Unknown colour"
+                return
+            box.color = str(msg.get("color"))
+        if "filter" in msg:
+            chosen = msg.get("filter")
+            if not isinstance(chosen, list):
+                result["notice"] = "Invalid filter"
+                return
+            box.inventory.set_player_filter(i for i in chosen if isinstance(i, str))
+        result.update(ok=True, containerId=cid)
+
+    def _cmd_approach(self, msg: Dict[str, Any], result: Dict[str, Any]) -> None:
+        cid = msg.get("containerId")
+        if not isinstance(cid, str) or cid not in self.containers:
+            result["notice"] = "That storage is no longer there"
+            return
+        tile = self._container_tile(cid)
+        result["containerId"] = cid
+        if self._in_reach(tile):
+            result.update(ok=True, inReach=True)
+            return
+        if tile is None:
+            result["notice"] = "That box is being carried"
+            return
+        if self.has_assigned_work():
+            result["notice"] = "LuxBot is busy with its instructions. The box is out of reach"
+            return
+        if not self._route_robot_to(tile[0], tile[1], allow_adjacent=True):
+            result["notice"] = "LuxBot cannot reach that box"
+            return
+        self.manual_move_target = px_to_tile(*self.robot.waypoints[-1]) if self.robot.waypoints else None
+        result.update(ok=True, travelling=True)
+
+    def get_inventory_payload(self) -> Dict[str, Any]:
+        containers = []
+        for cid, box in self.containers.items():
+            obj = self._container_object(cid)
+            if obj is not None:
+                containers.append(box.to_dict(obj.tx, obj.ty) | {"carried": obj.id not in self.world.objects})
+        return {
+            "inventory": self.robot_inventory.to_dict(),
+            "containers": containers,
+            "piles": [p.to_dict() for p in self.piles.values()],
+            "materials": self.materials,
+        }
+
     def get_task_queue_snapshot(self) -> List[Dict[str, Any]]:
         items: List[Dict[str, Any]] = []
         if self.active_task is not None:
@@ -1532,12 +1912,14 @@ class WorldSimulation:
             },
             "player": self.get_robot_snapshot(),
             "animals": [animal.to_snapshot() for animal in self.animals],
-            "materials": dict(self.materials),
+            **self.get_inventory_payload(),
             "taskQueue": self.get_task_queue_snapshot(),
             "queueCapacity": self.get_queue_capacity_snapshot(),
             "recentOutcomes": self.get_recent_outcomes_snapshot(),
             "activityHistory": self.get_activity_history_snapshot(),
             "catalog": {
+                "items": ITEM_CATALOG,
+                "containerColors": CONTAINER_COLORS,
                 "build": BUILD_CATALOG,
                 "plant": PLANT_CATALOG,
                 "hosted": HOSTED_ITEM_CATALOG,
@@ -1573,7 +1955,7 @@ class WorldSimulation:
             "type": "world:delta",
             "tick": self.tick_count,
             "objects": self.world.export_objects(),
-            "materials": dict(self.materials),
+            **self.get_inventory_payload(),
             "taskQueue": self.get_task_queue_snapshot(),
             "queueCapacity": self.get_queue_capacity_snapshot(),
             "recentOutcomes": self.get_recent_outcomes_snapshot(),

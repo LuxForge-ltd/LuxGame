@@ -62,7 +62,8 @@ Run on JOYEUSE or another build device listed in Pillars `standards/devices.md`:
 2. `npm run build`
 3. `.venv\Scripts\python -m pytest`
 4. `docker build -t luxgame .`, run it, and `scripts\smoke_check.py http://localhost:<port>`
-5. A browser check: robot movement, quick-click gathering, the queue, and the history panel
+5. A browser check: robot movement, quick-click gathering, the queue, the history panel, and
+   moving items between LuxBot and a storage box (click, right-click, drag, drop on the ground)
 
 ## Game state
 

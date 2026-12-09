@@ -2,6 +2,16 @@
 
 What changed in LuxGame for the people who play and test it. Newest first.
 
+## 0.0.3 - 2026-12-09
+
+- LuxBot now carries what it gathers in a 27-slot inventory, with stacks of up to 100. When it is full, gathering stops cleanly, records what was collected and moves on to the next instruction.
+- Three storage boxes stand near the start. Walk LuxBot over to open one and move items by clicking, right-clicking, dragging or using the give and receive buttons. Split, all-but-one and lock help with finer control.
+- Boxes can be renamed, given one of ten colours and limited to certain items.
+- Items can be dropped on the ground as a pile and picked up again.
+- A storage icon shows everything you own across LuxBot, boxes and the ground.
+- Building and crafting use only what LuxBot is carrying.
+- The interface has a new pixel-art look with a menu, LuxBot and storage buttons.
+
 ## 0.0.2 - 2026-12-09
 
 - The test copy at luxgame.luxforge.dev now updates itself from the Dev branch whenever a change is merged.

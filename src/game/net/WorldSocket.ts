@@ -1,5 +1,6 @@
 import type {
   ConnectionStatus,
+  InventoryResultMessage,
   MoveAcceptedMessage,
   ServerMessage,
   StateUpdateMessage,
@@ -18,6 +19,7 @@ export interface WorldSocketHandlers {
   onMoveAccepted?: (msg: MoveAcceptedMessage) => void;
   onTaskAccepted?: (msg: TaskAcceptedMessage) => void;
   onTaskRejected?: (msg: TaskRejectedMessage) => void;
+  onInventoryResult?: (msg: InventoryResultMessage) => void;
 }
 
 export class WorldSocket {
@@ -67,6 +69,8 @@ export class WorldSocket {
           this.handlers.onTaskAccepted?.(msg);
         } else if (msg.type === 'task:rejected') {
           this.handlers.onTaskRejected?.(msg);
+        } else if (msg.type === 'inventory:result') {
+          this.handlers.onInventoryResult?.(msg);
         }
       } catch {
         // ignore malformed packets
@@ -166,10 +170,17 @@ export class WorldSocket {
     });
   }
 
-  private send(data: Record<string, unknown>): void {
+  /** Inventory and storage intents; the server validates and answers with inventory:result. */
+  public inventory(type: string, fields: Record<string, unknown>): boolean {
+    return this.send({ type, ...fields });
+  }
+
+  private send(data: Record<string, unknown>): boolean {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(data));
+      return true;
     }
+    return false;
   }
 
   public destroy(): void {

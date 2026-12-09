@@ -1,0 +1,239 @@
+/* LuxGame pixel interface: one small set of frames, buttons and slots shared by every menu
+   and window, so the HUD reads as part of the pixel-art world rather than a web page. */
+@import '@fontsource/pixelify-sans/400.css';
+@import '@fontsource/pixelify-sans/600.css';
+
+:root {
+  --px-ink: #0d1214;
+  --px-panel: #1c2326;
+  --px-panel-2: #243033;
+  --px-edge: #3c5a52;
+  --px-edge-hi: #4f9687;
+  --px-text: #f5f2e6;
+  --px-muted: #a3b5af;
+  --px-mint: #8ef5d4;
+  --px-brass: #e5be69;
+  --px-red: #f28482;
+  --px-slot: #121a1b;
+  --px-notch: polygon(
+    2px 0,
+    calc(100% - 2px) 0,
+    100% 2px,
+    100% calc(100% - 2px),
+    calc(100% - 2px) 100%,
+    2px 100%,
+    0 calc(100% - 2px),
+    0 2px
+  );
+}
+
+/* Square pixel corners and flat fills across the whole HUD */
+.px-ui,
+.px-ui button,
+.px-ui input {
+  font-family: 'Pixelify Sans', ui-monospace, monospace;
+}
+.px-ui [class*='rounded'] {
+  border-radius: 0;
+}
+.px-ui [class*='backdrop-blur'] {
+  backdrop-filter: none;
+}
+.px-ui img {
+  image-rendering: pixelated;
+}
+
+.px-panel {
+  background: color-mix(in srgb, var(--px-panel) 96%, transparent);
+  border: 2px solid var(--px-ink);
+  box-shadow:
+    inset 0 0 0 1px var(--px-edge),
+    inset 2px 2px 0 1px color-mix(in srgb, var(--px-edge-hi) 40%, transparent);
+  clip-path: var(--px-notch);
+  color: var(--px-text);
+}
+
+.px-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 2px 6px;
+  background: var(--px-panel-2);
+  border: 2px solid var(--px-ink);
+  box-shadow:
+    inset 2px 2px 0 var(--px-edge),
+    inset -2px -2px 0 #141c1d;
+  clip-path: var(--px-notch);
+  color: var(--px-text);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.px-btn:hover:not(:disabled) {
+  background: #2c3d39;
+}
+.px-btn:active:not(:disabled),
+.px-btn[aria-pressed='true'] {
+  background: #2c433e;
+  box-shadow:
+    inset 2px 2px 0 #141c1d,
+    inset -2px -2px 0 var(--px-edge);
+  color: var(--px-mint);
+}
+.px-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.px-btn:focus-visible {
+  outline: 2px solid var(--px-mint);
+  outline-offset: 1px;
+}
+.px-btn img {
+  width: 24px;
+  height: 24px;
+}
+.px-btn.px-small img {
+  width: 12px;
+  height: 12px;
+}
+
+.px-slot {
+  position: relative;
+  width: var(--px-slot-size, 32px);
+  height: var(--px-slot-size, 32px);
+  background: var(--px-slot);
+  box-shadow:
+    inset 2px 2px 0 #070b0c,
+    inset -2px -2px 0 #2c3d39;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.px-slot[data-empty='true'] {
+  cursor: default;
+}
+.px-slot:hover {
+  background: #1a2627;
+}
+.px-slot[data-target='true'] {
+  background: #23403a;
+  box-shadow:
+    inset 0 0 0 2px var(--px-mint),
+    inset -2px -2px 0 #2c3d39;
+}
+.px-slot img.px-item {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.px-slot .px-qty {
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--px-text);
+  text-shadow:
+    1px 0 var(--px-ink),
+    -1px 0 var(--px-ink),
+    0 1px var(--px-ink),
+    0 -1px var(--px-ink);
+  pointer-events: none;
+}
+.px-slot .px-lock {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 6px;
+  height: 6px;
+  pointer-events: none;
+}
+
+.px-grid {
+  display: grid;
+  grid-template-columns: repeat(9, var(--px-slot-size, 32px));
+  gap: 2px;
+}
+
+.px-label {
+  font-size: 11px;
+  line-height: 1.1;
+  color: var(--px-muted);
+}
+.px-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--px-brass);
+}
+
+.px-tooltip {
+  position: fixed;
+  z-index: 80;
+  pointer-events: none;
+  padding: 3px 6px;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  background: var(--px-ink);
+  color: var(--px-text);
+  box-shadow: inset 0 0 0 1px var(--px-edge);
+}
+
+.px-ghost {
+  position: fixed;
+  z-index: 90;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+  transform: translate(-50%, -60%);
+}
+.px-ghost img {
+  width: 28px;
+  height: 28px;
+}
+
+.px-input {
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--px-text);
+  background: var(--px-slot);
+  border: 2px solid var(--px-ink);
+  box-shadow: inset 1px 1px 0 #070b0c;
+  outline: none;
+}
+.px-input:focus {
+  border-color: var(--px-edge-hi);
+}
+
+.px-swatch {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--px-ink);
+  cursor: pointer;
+}
+.px-swatch[aria-pressed='true'] {
+  outline: 2px solid var(--px-text);
+  outline-offset: 0;
+}
+
+@media (max-width: 420px) {
+  :root {
+    --px-slot-size: 30px;
+  }
+}
+@media (max-width: 360px) {
+  :root {
+    --px-slot-size: 28px;
+  }
+}

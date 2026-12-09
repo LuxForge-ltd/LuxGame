@@ -180,7 +180,67 @@ export interface ProcessRecipe {
   complexity: number;
 }
 
+export interface ItemInfo {
+  label: string;
+  plural: string;
+  stack: number;
+}
+
+export interface InventorySlot {
+  item: string;
+  qty: number;
+}
+
+export interface InventoryData {
+  id: string;
+  kind: 'robot' | 'storage' | 'ground';
+  capacity: number;
+  slots: (InventorySlot | null)[];
+  locks: string[];
+  mandatoryFilter: string[] | null;
+  playerFilter: string[];
+}
+
+export interface ContainerData {
+  id: string;
+  name: string;
+  color: string;
+  tx: number;
+  ty: number;
+  carried?: boolean;
+  inventory: InventoryData;
+}
+
+export interface PileData {
+  id: string;
+  item: string | null;
+  qty: number;
+  tx: number;
+  ty: number;
+}
+
+export interface InventoryPayload {
+  inventory: InventoryData;
+  containers: ContainerData[];
+  piles: PileData[];
+  materials: Record<string, number>;
+}
+
+export interface InventoryResultMessage {
+  type: 'inventory:result';
+  request: string;
+  ok: boolean;
+  moved: number;
+  notice: string | null;
+  containerId?: string;
+  inReach?: boolean;
+  travelling?: boolean;
+  clientRef?: string | number;
+}
+
 export interface WorldCatalog {
+  items?: Record<string, ItemInfo>;
+  containerColors?: { id: string; label: string }[];
   build: CatalogItem[];
   plant: CatalogItem[];
   hosted: CatalogItem[];
@@ -199,7 +259,7 @@ export interface WorldMapData {
   infrastructureLayers: InfrastructureLayer[];
 }
 
-export interface WorldInitMessage {
+export interface WorldInitMessage extends InventoryPayload {
   type: 'world:init';
   tick: number;
   t: number;
@@ -225,7 +285,7 @@ export interface StateUpdateMessage {
   recentOutcomes?: RecentOutcome[];
 }
 
-export interface WorldDeltaMessage {
+export interface WorldDeltaMessage extends InventoryPayload {
   type: 'world:delta';
   tick: number;
   objects: WorldObjectData[];
@@ -269,6 +329,7 @@ export type ServerMessage =
   | MoveAcceptedMessage
   | TaskAcceptedMessage
   | TaskRejectedMessage
+  | InventoryResultMessage
   | { type: 'pong' };
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
@@ -302,7 +363,8 @@ export type PixelIconKey =
   | 'workbench'
   | 'construct'
   | 'interact'
-  | 'clock';
+  | 'clock'
+  | 'robot';
 
 export type PixelIconMap = Partial<Record<PixelIconKey, string>>;
 

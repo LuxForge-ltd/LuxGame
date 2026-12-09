@@ -10,8 +10,14 @@ import {
   Zap,
 } from 'lucide-react';
 import Phaser from 'phaser';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionMenu } from './components/ActionMenu';
+import { MainNav } from './components/MainNav';
+import {
+  type InventoryPanel,
+  InventoryWindows,
+  inventoryTargetAt,
+} from './components/inventory/InventoryWindows';
 import { CompactTaskQueue, DEFAULT_QUEUE_HUD_LAYOUT } from './components/CompactTaskQueue';
 import { TaskQueueBar } from './components/TaskQueueBar';
 import { WorldSocket } from './game/net/WorldSocket';
@@ -19,6 +25,10 @@ import { type GhostPlacementSpec, MeadowScene } from './game/scenes/MeadowScene'
 import type {
   ActivityHistoryEntry,
   ConnectionStatus,
+  ContainerData,
+  InventoryData,
+  InventoryPayload,
+  PileData,
   EntitySnapshot,
   InfrastructureLayer,
   PixelIconMap,
@@ -98,6 +108,23 @@ export default function App() {
   const [cameraFollowing, setCameraFollowing] = useState(true);
   const [statusHint, setStatusHint] = useState<string | null>(null);
 
+  // Physical inventory: LuxBot's slots, storage boxes and piles, all owned by the server
+  const [robotInventory, setRobotInventory] = useState<InventoryData | null>(null);
+  const [containers, setContainers] = useState<ContainerData[]>([]);
+  const [piles, setPiles] = useState<PileData[]>([]);
+  const [panel, setPanel] = useState<InventoryPanel | null>(null);
+  const [pileDrag, setPileDrag] = useState<{ pileId: string; x: number; y: number } | null>(null);
+  const robotTileRef = useRef<{ tx: number; ty: number } | null>(null);
+  const containersRef = useRef<ContainerData[]>([]);
+  containersRef.current = containers;
+  const pilesRef = useRef<PileData[]>([]);
+  pilesRef.current = piles;
+  const panelRef = useRef<InventoryPanel | null>(null);
+  panelRef.current = panel;
+  const pendingOpenRef = useRef<string | null>(null);
+  const tasksRef = useRef<TaskItem[]>([]);
+  tasksRef.current = tasks;
+
   const relocateRef = useRef<WorldObjectData | null>(null);
   relocateRef.current = relocateSource;
   const activeGhostRef = useRef<GhostPlacementSpec | null>(null);
@@ -141,6 +168,10 @@ export default function App() {
         sceneRef.current?.clearSelection();
         return;
       }
+      if (panelRef.current) {
+        setPanel(null);
+        return;
+      }
       if (activeGhostRef.current) {
         setActiveGhost(null);
         setRelocateSource(null);
@@ -166,6 +197,17 @@ export default function App() {
           setQueueCapacity(nextCapacity);
         }
       }
+    };
+
+    const inReach = (tile: { tx: number; ty: number } | null) => {
+      const robot = robotTileRef.current;
+      return Boolean(robot && tile && Math.max(Math.abs(robot.tx - tile.tx), Math.abs(robot.ty - tile.ty)) <= 1);
+    };
+
+    const applyInventory = (msg: InventoryPayload) => {
+      if (msg.inventory) setRobotInventory(msg.inventory);
+      setContainers(msg.containers ?? []);
+      setPiles(msg.piles ?? []);
     };
 
     const scene = new MeadowScene({
@@ -233,6 +275,38 @@ export default function App() {
       onAssetsReady: (icons) => {
         setPixelIcons(icons);
       },
+      onContainerClick: (containerId) => {
+        setLayerMenuOpen(false);
+        setMenuSelection(null);
+        pendingOpenRef.current = null;
+        socketRef.current?.inventory('storage:approach', { containerId });
+      },
+      onPileClick: (pileId) => {
+        setMenuSelection(null);
+        const pile = pilesRef.current.find((p) => p.id === pileId);
+        if (!pile) return;
+        if (inReach(pile)) {
+          socketRef.current?.inventory('inventory:collect', { pileId });
+        } else if (tasksRef.current.length === 0) {
+          const ts = tileSizeRef.current;
+          socketRef.current?.sendMoveIntent(pile.tx * ts + ts * 0.5, pile.ty * ts + ts * 0.5, false);
+          scene.showTileFeedback(pile.tx, pile.ty);
+        } else {
+          showHint('Too far away. LuxBot is busy with its instructions');
+        }
+      },
+      onPileDragStart: (pileId, x, y) => {
+        setMenuSelection(null);
+        if (!panelRef.current || panelRef.current.kind === 'global') setPanel({ kind: 'robot' });
+        setPileDrag({ pileId, x, y });
+      },
+      onPileDrop: (pileId, x, y) => {
+        setPileDrag(null);
+        const target = inventoryTargetAt(x, y);
+        if (target && target !== 'world' && target.invId === 'robot') {
+          socketRef.current?.inventory('inventory:collect', { pileId, toSlot: target.slot });
+        }
+      },
     });
     sceneRef.current = scene;
 
@@ -259,6 +333,11 @@ export default function App() {
       onWorldInit: (msg) => {
         tileSizeRef.current = msg.map.tileSize ?? 16;
         setMaterials(msg.materials ?? {});
+        applyInventory(msg);
+        robotTileRef.current = {
+          tx: Math.floor(msg.player.x / tileSizeRef.current),
+          ty: Math.floor(msg.player.y / tileSizeRef.current),
+        };
         applyTasksIfChanged(msg.taskQueue ?? [], msg.queueCapacity);
         setActivityHistory(msg.activityHistory ?? []);
         setCatalog(msg.catalog ?? EMPTY_CATALOG);
@@ -268,9 +347,37 @@ export default function App() {
       onStateUpdate: (msg) => {
         applyTasksIfChanged(msg.taskQueue ?? [], msg.queueCapacity);
         scene.handleStateUpdate(msg);
+        const ts = tileSizeRef.current;
+        robotTileRef.current = { tx: Math.floor(msg.player.x / ts), ty: Math.floor(msg.player.y / ts) };
+
+        // Open a box once LuxBot has walked up to it; give up if it stopped short
+        const pending = pendingOpenRef.current;
+        if (pending) {
+          const box = containersRef.current.find((c) => c.id === pending);
+          if (box && inReach(box)) {
+            pendingOpenRef.current = null;
+            setPanel({ kind: 'storage', containerId: pending });
+          } else if (!box || (msg.player.state !== 'walk' && (msg.taskQueue ?? []).length === 0)) {
+            pendingOpenRef.current = null;
+          } else if ((msg.taskQueue ?? []).length > 0) {
+            pendingOpenRef.current = null;
+          }
+        }
+
+        // Storage is physical: the window closes when LuxBot is no longer beside the box
+        const open = panelRef.current;
+        if (open?.kind === 'storage') {
+          const box = containersRef.current.find((c) => c.id === open.containerId);
+          if (!box || box.carried || !inReach(box)) {
+            setPanel({ kind: 'robot' });
+            showHint(`LuxBot moved away from ${box?.name ?? 'the box'}`);
+          }
+        }
       },
       onWorldDelta: (msg) => {
         setMaterials(msg.materials ?? {});
+        applyInventory(msg);
+        scene.setStorageState(msg.containers ?? [], msg.piles ?? []);
         applyTasksIfChanged(msg.taskQueue ?? [], msg.queueCapacity);
         if (msg.activityHistory !== undefined) {
           setActivityHistory(msg.activityHistory);
@@ -289,6 +396,18 @@ export default function App() {
       onTaskRejected: (msg) => {
         scene.handleTaskRejected(msg);
         showHint(msg.reason);
+      },
+      onInventoryResult: (msg) => {
+        if (msg.request === 'storage:approach' && msg.containerId) {
+          const box = containersRef.current.find((c) => c.id === msg.containerId);
+          if (msg.ok && msg.inReach) {
+            setPanel({ kind: 'storage', containerId: msg.containerId });
+          } else if (msg.ok && msg.travelling) {
+            pendingOpenRef.current = msg.containerId;
+            showHint(`LuxBot is walking to ${box?.name ?? 'the box'}`, 1600);
+          }
+        }
+        if (msg.notice) showHint(msg.notice);
       },
     });
     socketRef.current = socket;
@@ -391,11 +510,32 @@ export default function App() {
     e.stopPropagation();
   };
 
+  const robotCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const s of robotInventory?.slots ?? []) {
+      if (s) counts[s.item] = (counts[s.item] ?? 0) + s.qty;
+    }
+    return counts;
+  }, [robotInventory]);
+  const robotLoad = {
+    used: robotInventory?.slots.filter(Boolean).length ?? 0,
+    capacity: robotInventory?.capacity ?? 27,
+  };
+
+  const togglePanel = (kind: 'robot' | 'global') => {
+    setMenuSelection(null);
+    setLayerMenuOpen(false);
+    pendingOpenRef.current = null;
+    setPanel((prev) =>
+      prev && (prev.kind === kind || (kind === 'robot' && prev.kind === 'storage')) ? null : { kind }
+    );
+  };
+
   const activeLayerMeta = INFRA_META.find((l) => l.id === infraLayer) ?? INFRA_META[0];
   const ActiveLayerIcon = activeLayerMeta.Icon;
 
   return (
-    <main className="relative h-[100dvh] w-full overflow-hidden bg-[#21361f]">
+    <main className="px-ui relative h-[100dvh] w-full overflow-hidden bg-[#21361f]">
       <div
         ref={containerRef}
         className="h-full w-full touch-none"
@@ -404,42 +544,16 @@ export default function App() {
 
       {/* Compact Top Floating Bar */}
       <header className="pointer-events-none fixed inset-x-0 top-2.5 z-20 flex items-start justify-between gap-2 px-3">
-        <div
-          onPointerDown={stopEvent}
-          onMouseDown={stopEvent}
-          onTouchStart={stopEvent}
-          onWheel={stopEvent}
-          className="pointer-events-auto flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[#52998a]/35 bg-[#1a2224]/90 px-3 py-1.5 text-xs text-[#f5f2e6] shadow-md backdrop-blur-md"
-        >
-          <span className="font-['Outfit'] text-sm font-bold tracking-tight text-[#e5be69] whitespace-nowrap">
+        <div className="pointer-events-auto flex items-center gap-2">
+          <span className="hidden font-semibold text-[14px] text-[#e5be69] [text-shadow:1px_1px_0_#0d1214] sm:inline">
             LuxGame
           </span>
-          <span className="hidden text-[#52998a] sm:inline" aria-hidden="true">
-            ·
-          </span>
-          <div className="flex items-center gap-2 text-[11px] tabular-nums text-[#dbe3df]">
-            <span>Logs {materials.logs ?? 0}</span>
-            <span className="text-white/25" aria-hidden="true">
-              /
-            </span>
-            <span>Stone {materials.stone ?? 0}</span>
-            <span className="text-white/25" aria-hidden="true">
-              /
-            </span>
-            <span>Berries {materials.berries ?? 0}</span>
-            <span className="text-white/25" aria-hidden="true">
-              /
-            </span>
-            <span>Fibers {materials.fibers ?? 0}</span>
-            <span className="hidden text-white/25 md:inline" aria-hidden="true">
-              /
-            </span>
-            <span className="hidden md:inline">Planks {materials.planks ?? 0}</span>
-            <span className="hidden text-white/25 md:inline" aria-hidden="true">
-              /
-            </span>
-            <span className="hidden md:inline">Cut {materials.cut_stone ?? 0}</span>
-          </div>
+          <MainNav
+            pixelIcons={pixelIcons}
+            panel={panel}
+            onTogglePanel={togglePanel}
+            robotLoad={robotLoad}
+          />
         </div>
 
         {/* Right Controls: Recenter + 6 Infrastructure Layers */}
@@ -566,7 +680,7 @@ export default function App() {
           key={`${menuSelection.tx}:${menuSelection.ty}:${menuSelection.animal?.id ?? ''}:${menuSelection.topObject?.id ?? ''}`}
           selection={menuSelection}
           catalog={catalog}
-          materials={materials}
+          materials={robotCounts}
           chunkSize={chunkSize}
           tasks={tasks}
           queueCapacity={queueCapacity}
@@ -586,6 +700,25 @@ export default function App() {
           onClose={handleCloseMenu}
         />
       )}
+
+      {/* Robot, storage and global inventory windows */}
+      <InventoryWindows
+        panel={panel}
+        onClose={() => setPanel(null)}
+        inventory={robotInventory}
+        containers={containers}
+        piles={piles}
+        materials={materials}
+        items={catalog.items ?? {}}
+        colors={catalog.containerColors ?? []}
+        pixelIcons={pixelIcons}
+        connected={status === 'connected'}
+        pileDrag={pileDrag}
+        send={(type, fields) => {
+          if (!socketRef.current?.inventory(type, fields)) showHint('Not connected');
+        }}
+        tileAtClient={(x, y) => sceneRef.current?.tileAtClient(x, y) ?? null}
+      />
 
       {/* Always-visible Left-Anchored Compact Task Queue */}
       <CompactTaskQueue
