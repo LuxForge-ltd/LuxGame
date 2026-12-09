@@ -1,0 +1,6 @@
+{
+  "name": "Creature Sandbox",
+  "description": "A mobile-first 2D top-down pixel-art creature sandbox prototype with authoritative Python FastAPI WebSockets and Phaser 3.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
