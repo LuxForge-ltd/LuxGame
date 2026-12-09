@@ -85,6 +85,12 @@ Rollback: redeploy the previous `luxgame` deployment (the all-in-one image, whic
 
 ## Verification
 
+Game and API split, 2026-12-09 (0.0.4, commit 8f49068, checks run from JOYEUSE): both services
+online from `Dev`; HTTPS, `/healthz`, `/api/health`, `scripts/smoke_check.py` over `wss://`, and
+desktop and iPhone 13 browser checks passed; the `luxgame` replica reached `api.internal:8080`
+over HTTP and WebSocket; redeploying `luxgame` alone kept the API world (tick continued from
+3205 to 5824). `api` has no public domain.
+
 First deployment, 2026-12-09 (checks run from JOYEUSE):
 
 - LuxRail project `luxgame`, environment `dev`, service `luxgame`: first deployed from the phase 01

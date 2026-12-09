@@ -6,7 +6,7 @@ where animals wander. The prototype began in Google AI Studio and is now develop
 
 - Repository: `LuxForge-ltd/LuxGame` (integration branch `Dev`)
 - Deployment: LuxRail project `luxgame` at `https://luxgame.luxforge.dev` (see [docs/deployment.md](docs/deployment.md))
-- Work tracking: Jira `LFD-682`
+- Work tracking: Jira `LFD-686` (earlier: `LFD-682`, `LFD-685`)
 - How it fits together: [docs/architecture.md](docs/architecture.md)
 - Known issues and open questions: [docs/known-issues.md](docs/known-issues.md)
 
