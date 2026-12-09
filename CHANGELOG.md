@@ -2,6 +2,11 @@
 
 What changed in LuxGame for the people who play and test it. Newest first.
 
+## 0.0.4 - 2026-12-09
+
+- The game and the simulation now run as two separate services. Updating only the look or the interface of the game no longer resets the world.
+- If the simulation restarts, the game page stays up and reconnects on its own.
+
 ## 0.0.3 - 2026-12-09
 
 - LuxBot now carries what it gathers in a 27-slot inventory, with stacks of up to 100. When it is full, gathering stops cleanly, records what was collected and moves on to the next instruction.

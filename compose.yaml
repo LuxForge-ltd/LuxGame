@@ -1,0 +1,23 @@
+# The LuxRail layout on one machine: the game on http://localhost:3000, the API private to the
+# compose network. Used for the container checks before a pull request:
+#   docker compose up --build -d
+#   python scripts/smoke_check.py http://localhost:3000
+#   docker compose down
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      PORT: "8080"
+  game:
+    build:
+      context: .
+      dockerfile: Dockerfile.game
+    environment:
+      PORT: "8080"
+      API_URL: http://api:8080
+    ports:
+      - "3000:8080"
+    depends_on:
+      - api

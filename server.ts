@@ -8,8 +8,12 @@ import { createServer as createViteServer } from 'vite';
 
 const PORT = Number(process.env.PORT || 3000);
 const PYTHON_PORT = Number(process.env.PYTHON_PORT || 8765);
-const PYTHON_TARGET = `http://127.0.0.1:${PYTHON_PORT}`;
 const IS_PROD = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
+// API_URL points at a separately run API service (on LuxRail, http://api.internal:8080).
+// Without it, this server starts the Python simulation itself on 127.0.0.1, for local development.
+const API_URL = (process.env.API_URL || '').trim().replace(/\/+$/, '');
+const PYTHON_TARGET = API_URL || `http://127.0.0.1:${PYTHON_PORT}`;
+const SPAWN_LOCAL_API = !API_URL;
 
 const IS_WINDOWS = process.platform === 'win32';
 // Windows venvs keep the interpreter in Scripts\python.exe, POSIX ones in bin/python.
@@ -119,15 +123,29 @@ async function waitForPythonReady(timeoutMs = 15000): Promise<void> {
     }
     await new Promise((r) => setTimeout(r, 200));
   }
-  console.warn('[server] Python backend health check timed out; proxy will retry on requests.');
+  console.warn(`[server] API at ${PYTHON_TARGET} not ready yet; the proxy will retry on each request.`);
 }
 
 async function bootstrap(): Promise<void> {
-  const pythonBin = await ensurePythonEnvironment();
-  startPythonBackend(pythonBin);
-  await waitForPythonReady();
+  if (SPAWN_LOCAL_API) {
+    if (IS_PROD && process.env.LUXGAME_REQUIRE_API_URL === '1') {
+      throw new Error('API_URL is not set: the game image has no Python simulation of its own.');
+    }
+    const pythonBin = await ensurePythonEnvironment();
+    startPythonBackend(pythonBin);
+    await waitForPythonReady();
+  } else {
+    // The API is its own service: do not hold the page back if it is restarting.
+    void waitForPythonReady(5000);
+  }
 
   const app = express();
+
+  // The game service's own health check. It does not depend on the API, so a game deploy
+  // never waits on (or restarts) the simulation.
+  app.get('/healthz', (_req, res) => {
+    res.json({ status: 'ok', service: 'game', api: PYTHON_TARGET });
+  });
   const proxy = httpProxy.createProxyServer({
     target: PYTHON_TARGET,
     ws: true,
@@ -139,7 +157,7 @@ async function bootstrap(): Promise<void> {
     if (resOrSocket && 'writeHead' in resOrSocket) {
       if (!resOrSocket.headersSent) {
         resOrSocket.writeHead(502, { 'Content-Type': 'application/json' });
-        resOrSocket.end(JSON.stringify({ error: 'Backend simulation unavailable' }));
+        resOrSocket.end(JSON.stringify({ status: 'unavailable', error: 'Backend simulation unavailable' }));
       }
     } else if (resOrSocket && 'destroy' in resOrSocket) {
       resOrSocket.destroy();
@@ -197,7 +215,7 @@ async function bootstrap(): Promise<void> {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `[server] LuxGame listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'}, FastAPI proxy -> ${PYTHON_TARGET})`
+      `[server] LuxGame listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'}, ${SPAWN_LOCAL_API ? 'local simulation' : 'API service'} -> ${PYTHON_TARGET})`
     );
   });
 }

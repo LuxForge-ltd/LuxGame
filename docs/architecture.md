@@ -1,21 +1,33 @@
 # Architecture
 
-LuxGame is one Node process and one Python process behind a single port. The Python
-simulation is authoritative: the browser only renders state and sends intents.
+LuxGame runs as two services: the **game** (a Node server that serves the browser game) and the
+**API** (the Python simulation). The simulation is authoritative: the browser only renders state
+and sends intents. The browser talks to one origin; the game service passes `/api/*` and the `/ws`
+WebSocket on to the API, which has no public address.
 
 ```text
 browser (React HUD + Phaser canvas)
-   |  HTTP  /, /assets/*        WebSocket /ws        HTTP /api/health
+   |  HTTP  /, /assets/*        WebSocket /ws        HTTP /api/*
    v
-server.ts (Node, Express, port 3000)
+game: server.ts (Node, Express, PORT)            health: /healthz (game only)
    |  serves dist/ (production) or Vite middleware (development)
-   |  proxies /api/* and upgrades /ws  ->  127.0.0.1:8765
+   |  proxies /api/* and upgrades /ws  ->  API_URL
    v
-backend/main.py (FastAPI + uvicorn, started and restarted by server.ts)
+api: backend/main.py (FastAPI + uvicorn, PORT)   health: /api/health
    |  20 Hz simulation loop, broadcasts state to every connected client
    v
-backend/simulation.py, world_map.py, pathfinding.py
+backend/simulation.py, world_map.py, pathfinding.py, inventory.py, storage.py
 ```
+
+| Where | Game | API |
+| --- | --- | --- |
+| LuxRail | service `luxgame`, `Dockerfile.game`, `luxrail.json`, domain `luxgame.luxforge.dev` | service `api`, `Dockerfile.api`, `luxrail.api.json`, private name `api.internal:8080`, one singleton replica |
+| `compose.yaml` | `game`, published on `localhost:3000` | `api`, reachable only as `http://api:8080` |
+| `npm run dev` | the Node server on port 3000 | started by `server.ts` on `127.0.0.1:8765` when `API_URL` is not set |
+
+Each service has watch paths, so a change to the frontend never rebuilds or restarts the API and
+the world it holds; a change under `backend/` never rebuilds the game. `tests/test_deploy_config.py`
+pins this.
 
 ## Backend (`backend/`)
 
@@ -81,8 +93,13 @@ window or losing the connection cannot lose items. Covered by `tests/test_invent
 
 ## Runtime notes
 
-- `server.ts` restarts the Python process if it exits, and on `SIGINT` or `SIGTERM` stops it and
-  exits within 2 s.
+- With `API_URL` set (game image, LuxRail, compose) `server.ts` only proxies; the game image has no
+  Python and refuses to start without `API_URL`. Without it (`npm run dev`) `server.ts` starts the
+  Python process itself, restarts it if it exits, and stops it on `SIGINT` or `SIGTERM`. Either
+  way it exits within 2 s.
+- When the API is down the page still loads; `/api/*` answers 502 and the WebSocket client keeps
+  reconnecting with back-off. When the game restarts, open pages reconnect to the same world.
 - The browser connects to `/ws` on its own origin, so one HTTPS hostname serves the page, the
   API and the WebSocket without mixed content.
-- State is in memory and shared by all clients; there is no persistence.
+- State is in the API's memory and shared by all clients; there is no persistence. Redeploying the
+  API resets the world; redeploying the game does not.
