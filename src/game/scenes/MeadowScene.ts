@@ -5,7 +5,9 @@ import {
   generateAllPixelAssets,
   registerEntityAnimations,
 } from '../pixelArt';
+import { CONTAINER_TRIM, ITEM_ART, artSize, paintArt, paintStorageBox } from '../itemArt';
 import type {
+  ContainerData,
   CursorKind,
   Direction,
   EntitySnapshot,
@@ -13,6 +15,7 @@ import type {
   GroundType,
   InfrastructureLayer,
   MoveAcceptedMessage,
+  PileData,
   PixelIconMap,
   QueueCapacity,
   RecentOutcome,
@@ -65,6 +68,13 @@ interface PointerTrack {
   moved: boolean;
   longPressTimer: number | null;
   longPressFired: boolean;
+  pileId: string | null;
+  pileDragStarted: boolean;
+}
+
+interface PileVisual {
+  image: Phaser.GameObjects.Image;
+  label: Phaser.GameObjects.Text;
 }
 
 export interface GhostPlacementSpec {
@@ -86,6 +96,14 @@ export interface MeadowSceneCallbacks {
   onCameraFollowChange: (following: boolean) => void;
   onUserInteracted: () => void;
   onAssetsReady?: (icons: PixelIconMap) => void;
+  /** Left click or tap on a storage box. */
+  onContainerClick?: (containerId: string) => void;
+  /** Left click or tap on a pile of dropped items. */
+  onPileClick?: (pileId: string) => void;
+  /** A pile is being dragged out of the world (the HTML layer follows the pointer). */
+  onPileDragStart?: (pileId: string, clientX: number, clientY: number) => void;
+  /** A dragged pile was released at this browser point. */
+  onPileDrop?: (pileId: string, clientX: number, clientY: number) => void;
 }
 
 interface ResolvedWorldIntent {
@@ -127,7 +145,7 @@ const KIND_SHADOW_SCALE: Record<EntitySnapshot['kind'], number> = {
 };
 
 const SOLID_BIOME_KINDS = new Set(['tree', 'rock', 'berry_bush']);
-const SOLID_MANUFACTURED_KINDS = new Set(['workbench', 'stone_lantern']);
+const SOLID_MANUFACTURED_KINDS = new Set(['workbench', 'stone_lantern', 'storage_box']);
 const SOLID_HOST_KINDS = new Set(['wood_table', 'garden_bench', 'display_shelf']);
 const HARVESTABLE_OBJECT_KINDS = new Set(['tree', 'rock', 'berry_bush', 'sun_crop']);
 
@@ -150,7 +168,10 @@ function cursorForHarvestableKind(kind: string): CursorKind {
   return 'interact';
 }
 
-function objectTextureKey(kind: string, edgeSide?: string | null): string {
+function objectTextureKey(kind: string, edgeSide?: string | null, color?: string): string {
+  if (kind === 'storage_box') {
+    return `prop_storage_box_${color && CONTAINER_TRIM[color] ? color : 'natural'}`;
+  }
   if (kind === 'wood_fence' || kind === 'wood_gate') {
     const isVert = edgeSide === 'e' || edgeSide === 'w';
     return `prop_${kind}_${isVert ? 'v' : 'h'}`;
@@ -177,6 +198,12 @@ export class MeadowScene extends Phaser.Scene {
   private waterTiles: Phaser.GameObjects.Image[] = [];
   private waterFrame = 0;
   private waterAnimAccum = 0;
+
+  // Physical storage: box colours and names, and item piles on the ground
+  private containers = new Map<string, ContainerData>();
+  private piles = new Map<string, PileData>();
+  private pileVisuals = new Map<string, PileVisual>();
+  private hoverLabel: Phaser.GameObjects.Text | null = null;
 
   private entities = new Map<string, VisualEntity>();
   private robotId = 'player';
@@ -273,6 +300,7 @@ export class MeadowScene extends Phaser.Scene {
 
   public create(): void {
     generateAllPixelAssets(this);
+    this.createStorageTextures();
     registerEntityAnimations(this);
     this.cssCursors = buildCssCursorUrls(this);
     this.callbacks.onAssetsReady?.(buildPixelIconDataUrls(this));
@@ -342,6 +370,19 @@ export class MeadowScene extends Phaser.Scene {
       this.gravityMotes.push(mote);
     }
 
+    this.hoverLabel = this.add.text(-100, -100, '', {
+      fontFamily: '"Pixelify Sans", monospace',
+      fontSize: '10px',
+      color: '#fff6d6',
+      backgroundColor: '#1c2326e6',
+      padding: { x: 3, y: 1 },
+      resolution: 4,
+    });
+    this.hoverLabel.setOrigin(0.5, 1);
+    this.hoverLabel.setScale(0.5);
+    this.hoverLabel.setDepth(640);
+    this.hoverLabel.setVisible(false);
+
     this.initIndicatorPools();
     this.setupInputHandlers();
     this.scale.on('resize', this.handleResize, this);
@@ -410,9 +451,17 @@ export class MeadowScene extends Phaser.Scene {
         moved: false,
         longPressTimer: null,
         longPressFired: false,
+        pileId: null,
+        pileDragStarted: false,
       };
 
       this.activePointers.set(pointer.id, track);
+
+      // A press on a pile of dropped items may become a drag into LuxBot's inventory
+      if ((pointer.wasTouch || pointer.button === 0) && !this.menuOpen && !this.ghostSpec) {
+        const { worldX, worldY } = this.screenToTile(pointer.x, pointer.y);
+        track.pileId = this.findPileAtWorld(worldX, worldY)?.id ?? null;
+      }
 
       if (pointer.wasTouch) {
         if (this.activePointers.size >= 2) {
@@ -479,6 +528,15 @@ export class MeadowScene extends Phaser.Scene {
         }
       }
 
+      if (track.pileId) {
+        if (track.moved && !track.pileDragStarted && !this.isPinching) {
+          track.pileDragStarted = true;
+          const ev = pointer.event as PointerEvent | MouseEvent | undefined;
+          this.callbacks.onPileDragStart?.(track.pileId, ev?.clientX ?? pointer.x, ev?.clientY ?? pointer.y);
+        }
+        if (track.pileDragStarted) return; // the HTML drag layer follows the pointer, not the camera
+      }
+
       // Pinch zoom (2 touch pointers)
       if (this.isPinching && this.activePointers.size >= 2) {
         const pts = Array.from(this.activePointers.values());
@@ -505,7 +563,28 @@ export class MeadowScene extends Phaser.Scene {
       }
     });
 
+    // Releasing a dragged pile, over the canvas or over an HTML window above it
+    const finishPileDrag = (pointer: Phaser.Input.Pointer): boolean => {
+      const track = this.activePointers.get(pointer.id);
+      if (!track?.pileId || !track.pileDragStarted) return false;
+      if (track.longPressTimer !== null) window.clearTimeout(track.longPressTimer);
+      this.activePointers.delete(pointer.id);
+      if (this.activePointers.size < 2) this.isPinching = false;
+      const ev = pointer.event as PointerEvent | MouseEvent | undefined;
+      this.callbacks.onPileDrop?.(track.pileId, ev?.clientX ?? pointer.x, ev?.clientY ?? pointer.y);
+      return true;
+    };
+    this.input.on('pointerupoutside', (pointer: Phaser.Input.Pointer) => {
+      if (!finishPileDrag(pointer)) {
+        const track = this.activePointers.get(pointer.id);
+        if (track?.longPressTimer !== null && track?.longPressTimer !== undefined) window.clearTimeout(track.longPressTimer);
+        this.activePointers.delete(pointer.id);
+        if (this.activePointers.size < 2) this.isPinching = false;
+      }
+    });
+
     this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+      if (finishPileDrag(pointer)) return;
       const track = this.activePointers.get(pointer.id);
       if (track?.longPressTimer !== null && track?.longPressTimer !== undefined) {
         window.clearTimeout(track.longPressTimer);
@@ -740,6 +819,165 @@ export class MeadowScene extends Phaser.Scene {
     this.metricsCache.hoverTx = intent.tx;
     this.metricsCache.hoverTy = intent.ty;
     this.applyCanvasCursor(intent.cursor);
+    this.updateHoverLabel(screenX, screenY, intent.topObject);
+  }
+
+  private itemName(item: string | null, qty: number): string {
+    const meta = this.itemCatalog[item ?? ''];
+    if (!meta) return item ?? '';
+    return qty === 1 ? meta.label : meta.plural;
+  }
+
+  private updateHoverLabel(screenX: number, screenY: number, topObject: WorldObjectData | null): void {
+    if (!this.hoverLabel) return;
+    const { worldX, worldY } = this.screenToTile(screenX, screenY);
+    const pile = this.findPileAtWorld(worldX, worldY);
+    let text = '';
+    let x = 0;
+    let y = 0;
+    if (pile) {
+      text = `${this.itemName(pile.item, pile.qty)} ×${pile.qty}`;
+      x = pile.tx * this.tileSize + this.tileSize / 2;
+      y = pile.ty * this.tileSize + 2;
+    } else if (topObject?.kind === 'storage_box') {
+      text = this.containers.get(topObject.id)?.name ?? topObject.label;
+      x = topObject.tx * this.tileSize + this.tileSize / 2;
+      y = topObject.ty * this.tileSize - 1;
+    }
+    if (!text) {
+      this.hoverLabel.setVisible(false);
+      return;
+    }
+    if (this.hoverLabel.text !== text) this.hoverLabel.setText(text);
+    this.hoverLabel.setPosition(Math.round(x), Math.round(y));
+    this.hoverLabel.setVisible(true);
+  }
+
+  private itemCatalog: Record<string, { label: string; plural: string }> = {};
+
+  public setItemCatalog(items: Record<string, { label: string; plural: string }> | undefined): void {
+    this.itemCatalog = items ?? {};
+  }
+
+  /** Box colours and names, and dropped piles, from the server's inventory payload. */
+  public setStorageState(containers: ContainerData[], piles: PileData[]): void {
+    if (!this.worldInitialized) return; // world:init carries the same data
+    let coloursChanged = false;
+    const next = new Map(containers.map((c) => [c.id, c]));
+    for (const c of containers) {
+      if (this.containers.get(c.id)?.color !== c.color) coloursChanged = true;
+    }
+    this.containers = next;
+    if (coloursChanged) {
+      for (const [id, spr] of this.objectSprites.entries()) {
+        const obj = this.worldObjects.get(id);
+        if (obj?.kind === 'storage_box') {
+          spr.setTexture(objectTextureKey(obj.kind, obj.edgeSide, next.get(id)?.color));
+        }
+      }
+    }
+
+    this.piles = new Map(piles.filter((p) => p.item && p.qty > 0).map((p) => [p.id, p]));
+    for (const [id, vis] of this.pileVisuals.entries()) {
+      if (!this.piles.has(id)) {
+        vis.image.destroy();
+        vis.label.destroy();
+        this.pileVisuals.delete(id);
+      }
+    }
+    const perTile = new Map<string, number>();
+    for (const pile of this.piles.values()) {
+      const key = `${pile.tx},${pile.ty}`;
+      const idx = perTile.get(key) ?? 0;
+      perTile.set(key, idx + 1);
+      let vis = this.pileVisuals.get(pile.id);
+      const texKey = `item_${pile.item}`;
+      if (!vis) {
+        const image = this.add.image(0, 0, this.textures.exists(texKey) ? texKey : 'item_logs');
+        const label = this.add.text(0, 0, '', {
+          fontFamily: '"Pixelify Sans", monospace',
+          fontSize: '10px',
+          color: '#fff6d6',
+          stroke: '#1c2326',
+          strokeThickness: 3,
+          resolution: 4,
+        });
+        label.setOrigin(1, 1);
+        label.setScale(0.5);
+        vis = { image, label };
+        this.pileVisuals.set(pile.id, vis);
+      } else if (vis.image.texture.key !== texKey && this.textures.exists(texKey)) {
+        vis.image.setTexture(texKey);
+      }
+      const ox = (idx % 3) * 3 - 3;
+      const oy = -Math.floor(idx / 3) * 3 - (idx % 3 === 1 ? 1 : 0);
+      const cx = pile.tx * this.tileSize + this.tileSize / 2 + ox;
+      const cy = pile.ty * this.tileSize + this.tileSize / 2 + 2 + oy;
+      vis.image.setPosition(cx, cy);
+      vis.image.setDepth(cy - 6);
+      vis.label.setText(String(pile.qty));
+      vis.label.setPosition(cx + 7, cy + 6);
+      vis.label.setDepth(cy - 5);
+    }
+    this.refreshCursorAtLastPointer();
+  }
+
+  private findPileAtWorld(worldX: number, worldY: number): PileData | null {
+    let best: PileData | null = null;
+    let bestDist = Infinity;
+    for (const pile of this.piles.values()) {
+      const vis = this.pileVisuals.get(pile.id);
+      const px = vis ? vis.image.x : pile.tx * this.tileSize + this.tileSize / 2;
+      const py = vis ? vis.image.y : pile.ty * this.tileSize + this.tileSize / 2;
+      const d = Math.hypot(worldX - px, worldY - py);
+      if (d <= 7 && d < bestDist) {
+        best = pile;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  /** The tile under a browser (client) point, or null if it is outside the game canvas. */
+  public tileAtClient(clientX: number, clientY: number): { tx: number; ty: number } | null {
+    if (!this.worldInitialized || !this.game?.canvas) return null;
+    const rect = this.game.canvas.getBoundingClientRect();
+    if (clientX < rect.left || clientY < rect.top || clientX > rect.right || clientY > rect.bottom) return null;
+    const sx = ((clientX - rect.left) / rect.width) * this.scale.width;
+    const sy = ((clientY - rect.top) / rect.height) * this.scale.height;
+    const { tx, ty } = this.screenToTile(sx, sy);
+    return { tx, ty };
+  }
+
+  /** LuxBot's current tile, from the smoothed sprite position. */
+  public robotTile(): { tx: number; ty: number } | null {
+    const robot = this.entities.get(this.robotId);
+    if (!robot) return null;
+    return { tx: Math.floor(robot.authX / this.tileSize), ty: Math.floor(robot.authY / this.tileSize) };
+  }
+
+  private createStorageTextures(): void {
+    for (const color of Object.keys(CONTAINER_TRIM)) {
+      const key = `prop_storage_box_${color}`;
+      if (this.textures.exists(key)) continue;
+      const tex = this.textures.createCanvas(key, 16, 16);
+      const ctx = tex?.getContext();
+      if (!tex || !ctx) continue;
+      ctx.imageSmoothingEnabled = false;
+      paintStorageBox(ctx, color);
+      tex.refresh();
+    }
+    for (const [item, art] of Object.entries(ITEM_ART)) {
+      const key = `item_${item}`;
+      if (this.textures.exists(key)) continue;
+      const { w, h } = artSize(art);
+      const tex = this.textures.createCanvas(key, w, h);
+      const ctx = tex?.getContext();
+      if (!tex || !ctx) continue;
+      ctx.imageSmoothingEnabled = false;
+      paintArt(ctx, art);
+      tex.refresh();
+    }
   }
 
   private applyCanvasCursor(kind: CursorKind): void {
@@ -754,7 +992,23 @@ export class MeadowScene extends Phaser.Scene {
   }
 
   private handlePrimaryTapOrClick(screenX: number, screenY: number, shiftHeld: boolean): void {
+    if (!shiftHeld) {
+      const { worldX, worldY } = this.screenToTile(screenX, screenY);
+      const pile = this.findPileAtWorld(worldX, worldY);
+      if (pile && this.callbacks.onPileClick) {
+        this.callbacks.onPileClick(pile.id);
+        return;
+      }
+    }
     const intent = this.resolveHoverIntent(screenX, screenY, shiftHeld);
+
+    if (!shiftHeld && intent.topObject?.kind === 'storage_box' && this.callbacks.onContainerClick) {
+      this.selectedAnimalId = null;
+      this.selectedTile = { tx: intent.topObject.tx, ty: intent.topObject.ty };
+      this.redrawSelectionBox();
+      this.callbacks.onContainerClick(intent.topObject.id);
+      return;
+    }
 
     if (shiftHeld) {
       if (intent.action === 'move' && this.isTileLocallyWalkable(intent.tx, intent.ty)) {
@@ -1350,6 +1604,9 @@ export class MeadowScene extends Phaser.Scene {
     this.groundGrid = msg.map.tiles;
 
     this.buildGroundLayer(msg.map.tiles, msg.map.width, msg.map.height);
+    this.containers.clear();
+    this.piles.clear();
+    this.setItemCatalog(msg.catalog?.items);
     this.syncObjects(msg.map.objects);
     this.createAmbientLife();
 
@@ -1373,6 +1630,7 @@ export class MeadowScene extends Phaser.Scene {
     this.cameraFollowingRobot = true;
     this.callbacks.onCameraFollowChange(true);
     this.worldInitialized = true;
+    this.setStorageState(msg.containers ?? [], msg.piles ?? []);
     this.syncTaskVisuals(msg.taskQueue ?? [], msg.recentOutcomes ?? [], msg.queueCapacity);
     this.redrawInfraOverlay();
 
@@ -1395,6 +1653,11 @@ export class MeadowScene extends Phaser.Scene {
     }
     this.objectSprites.clear();
     this.worldObjects.clear();
+    for (const vis of this.pileVisuals.values()) {
+      vis.image.destroy();
+      vis.label.destroy();
+    }
+    this.pileVisuals.clear();
 
     if (this.carriedSprite) {
       this.carriedSprite.destroy();
@@ -1418,6 +1681,7 @@ export class MeadowScene extends Phaser.Scene {
       this.acceptPulseGraphics,
       this.infraGraphics,
       this.gravityGraphics,
+      this.hoverLabel,
       ...this.gravityMotes,
       ...this.indicatorPool.map((s) => s.container),
       ...this.outcomePool.map((s) => s.container),
@@ -1508,7 +1772,7 @@ export class MeadowScene extends Phaser.Scene {
 
     for (const obj of objects) {
       this.worldObjects.set(obj.id, obj);
-      const texKey = objectTextureKey(obj.kind, obj.edgeSide);
+      const texKey = objectTextureKey(obj.kind, obj.edgeSide, this.containers.get(obj.id)?.color);
       let spr = this.objectSprites.get(obj.id);
       if (!spr) {
         spr = this.add.image(0, 0, texKey);
@@ -1704,7 +1968,11 @@ export class MeadowScene extends Phaser.Scene {
 
     const { tx, ty } = this.ghostHoverTile;
     const valid = this.canPlaceLocally(this.ghostSpec, tx, ty);
-    const texKey = objectTextureKey(this.ghostSpec.kind, this.ghostSpec.edgeSide);
+    const texKey = objectTextureKey(
+      this.ghostSpec.kind,
+      this.ghostSpec.edgeSide,
+      this.ghostSpec.objectId ? this.containers.get(this.ghostSpec.objectId)?.color : undefined
+    );
     if (this.ghostSprite.texture.key !== texKey) {
       this.ghostSprite.setTexture(texKey);
     }
@@ -1832,7 +2100,11 @@ export class MeadowScene extends Phaser.Scene {
     const ry = robot.sprite.y - 8;
 
     if (isCarrying && robot.carrying) {
-      const texKey = objectTextureKey(robot.carrying.kind, robot.carrying.edgeSide);
+      const texKey = objectTextureKey(
+        robot.carrying.kind,
+        robot.carrying.edgeSide,
+        this.containers.get(robot.carrying.id)?.color
+      );
       const bob = Math.sin(time * 0.008) * 1.4;
       const cx = rx;
       const cy = ry - 12 + bob;

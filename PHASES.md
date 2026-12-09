@@ -10,12 +10,14 @@ Handoff record for agent work in this repository, as required by LuxForge [AI Ag
 
 - 2026-12-09 13:50 UTC, Ben (Claude project "Game - VibeDoku/LuxGame", thread "Deploy LuxGame to LuxRail"): `LuxForge-ltd/LuxGame`, the Google AI Studio export, is the canonical source; there is no separate Claude implementation to integrate. Clone it to `L:\LuxForge\LuxGame`, run and verify it locally, document it, set up governance, then give it a repeatable LuxRail deployment. No new gameplay features; any code changes to be proposed first. No Studio snapshot or integration-branch merge is needed: the existing history is the baseline. Physical Inventory & Storage comes after this.
 - 2026-12-09 14:07 UTC, Ben (same thread): approved `phase-01-luxrail-deployment-setup`: governance files, creating `Dev`, the startup fixes (npm dependency conflict, Windows Python path, `PORT`), containerisation, documentation and regression tests. Routing: reuse existing infrastructure, no new Cloudflare tunnel, no new domain; report the LuxRail findings before any external routing change.
+- 2026-12-09 15:38 UTC, Ben (same Claude project, phase 03 thread): approved phase 03, LFD-685, branch `phase-03-physical-inventory-storage`, version 0.0.3 from the 0.0.2 baseline: "Approved on both questions. Proceed with phase 03, LFD-685, branch `phase-03-physical-inventory-storage` and version 0.0.3." Building, placing and the berry press use LuxBot's physical inventory, with excess output dropped at its feet; `materials` is a derived read-only total; inputs are checked before anything is consumed; partial stacks stay usable when all slots are full; drops go on valid walkable tiles; all-but-one and locks apply consistently but not to rearranging; split stays safe across closing, disconnects and changed stacks; the queue keeps its look and behaviour and storage never changes it. No new recipes or crafting expansion. Approval needed before committing.
 
 ## Phases
 
 | Phase | Branch | Status | Version | Pull request | Commit approval |
 | --- | --- | --- | --- | --- | --- |
 | 01 | `phase-01-luxrail-deployment-setup` | Done. Squash-merged into `Dev` as b1d340b. LuxRail `luxgame`/`dev` deploys from GitHub `Dev`; repository-based deploy verified on the LAN | 0.0.1 | #1 | Ben, 2026-12-09 14:42 UTC, same thread: "Approved. Commit using the proposed message, push and open the pull request into Dev." Merge: Ben, 2026-12-09 15:10 UTC, same thread: "Yes, squash-merge PR #1 into Dev." |
+| 03 | `phase-03-physical-inventory-storage` | Squash-merged into `Dev` via #3; LuxRail Dev deploy to be verified | 0.0.3 | #3 | Ben, 2026-12-09 16:05 UTC, same phase 03 thread: "approvedf" in reply to the commit, push and pull request question. Merge: Ben, 2026-12-09 16:09 UTC, same thread: "yes" to squash-merging PR #3 into Dev |
 | 02 | `phase-02-record-phase-closeout` | Done. Squash-merged into `Dev`: records the phase 01 close-out, the repository-based deploy and the handover for Physical Inventory & Storage. Documentation only | 0.0.2 | #2 | Ben, 2026-12-09 15:10 UTC, same thread: "Complete LFD-682 and close the phase record once verification passes." Merge: Ben, 2026-12-09 15:17 UTC, same thread: "yes" to squash-merging PR #2 into Dev |
 
 ## Handoff Notes
@@ -27,7 +29,13 @@ Handoff record for agent work in this repository, as required by LuxForge [AI Ag
 - LuxRail project `luxgame` (environment `dev`, renamed from the default `production`) and service `luxgame` were created on 2026-12-09. Since the phase 01 merge the service builds from GitHub `LuxForge-ltd/LuxGame` branch `Dev`; deployment `dep_01m9dnph7pq49hk4xq8arazbah` (commit b1d340b) passed the health check, the `wss://` smoke check and desktop and mobile Chromium checks on the LAN on 2026-12-09.
 - External access through Cloudflare Access is being tested by Ben from his phone. NPM, DNS and Cloudflare were left unchanged on his instruction; the LAN plain-HTTP redirect stays a known issue.
 
-### Handover: Physical Inventory & Storage (next installment, not started)
+### Phase 03: Physical Inventory & Storage (LFD-685)
+
+- Items now live in LuxBot's 27-slot inventory, three starter storage boxes and ground piles (`backend/inventory.py`, `backend/storage.py`); `materials` is derived. See "Physical inventory and storage" in `docs/architecture.md`.
+- Checked on JOYEUSE: 52 pytest tests, `npm run lint`, `npm run build`, `docker build` and `scripts/smoke_check.py` against the container, and in-browser play on desktop (1024 x 768) and mobile (375 x 812, touch events) of transfers, drag, split, lock, all-but-one, bulk buttons, drop and pick-up, rename, colour, filter, walk-to-box, gathering and the queue.
+- Not started: the next gameplay phase.
+
+### Earlier handover: Physical Inventory & Storage (now done in phase 03)
 
 - Ben holds a detailed specification; it is not in this repository yet. Ask for it before planning.
 - Today the robot's stock is a single global count, `WorldSimulation.materials` in `backend/simulation.py` (logs, stone, berries, fibers, planks, cut_stone, berry_press). Gathering adds to it (`_award_continuous_gather_yield`), crafting and building take from it (`_consume_materials`), and the HUD bar in `src/App.tsx` shows it. Nothing is physical: there are no stacks, carried loads or containers.

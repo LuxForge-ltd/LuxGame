@@ -271,6 +271,18 @@ async def websocket_endpoint(websocket: WebSocket):
                     simulation.world_dirty = False
                     await broadcast_text(json.dumps(simulation.get_world_delta_payload()))
 
+            elif isinstance(msg_type, str) and (
+                msg_type.startswith("inventory:") or msg_type.startswith("storage:")
+            ):
+                result = simulation.handle_inventory_command(msg)
+                if isinstance(msg.get("clientRef"), (str, int)):
+                    result["clientRef"] = msg["clientRef"]
+                await websocket.send_text(json.dumps(result))
+                if simulation.world_dirty:
+                    simulation.world_dirty = False
+                    await broadcast_text(json.dumps(simulation.get_world_delta_payload()))
+                await broadcast_text(json.dumps(simulation.get_state_update_payload()))
+
             elif msg_type == "ping":
                 await websocket.send_text(json.dumps({"type": "pong"}))
     except WebSocketDisconnect:
