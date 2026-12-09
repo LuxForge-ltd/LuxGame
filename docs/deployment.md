@@ -11,7 +11,7 @@ a build device (JOYEUSE first), and LuxRail's own image build is part of the dep
 | LuxRail console and API | `https://luxrail.luxforge.dev` (the CLI may also show the legacy alias `luxrail.home.luxforge.dev`; same install) |
 | CLI on JOYEUSE | `L:\LuxForge\bin\luxrail.exe`, signed in as the operator (`luxrail whoami`) |
 | Project / environment | `luxgame` / `dev` |
-| Service | `luxgame`, built from the root `Dockerfile`. Target source: GitHub `LuxForge-ltd/LuxGame`, branch `Dev`, once this phase is merged; the first deploy was an upload of the phase 01 working tree |
+| Service | `luxgame`: GitHub source `LuxForge-ltd/LuxGame`, branch `Dev`, built from the root `Dockerfile` with the settings in `luxrail.json`; new commits on `Dev` deploy automatically |
 | Settings as code | `luxrail.json`: Dockerfile build, health check `/api/health`, one replica, singleton, no overlap, 5 s draining |
 | Port | 8080: LuxRail sets `PORT=8080` and `server.ts` listens on it (3000 is only the local default); the domain targets 8080 |
 | Variables and secrets | None needed |
@@ -66,8 +66,10 @@ change before it is committed.
 
 First deployment, 2026-12-09 (checks run from JOYEUSE):
 
-- LuxRail project `luxgame`, environment `dev`, service `luxgame`: deployed from the phase 01
-  working tree with `luxrail up`; Active, health check passing.
+- LuxRail project `luxgame`, environment `dev`, service `luxgame`: first deployed from the phase 01
+  working tree with `luxrail up`, then switched to GitHub `Dev`. Deployment
+  `dep_01m9dnph7pq49hk4xq8arazbah` built commit `b1d340b` using `luxrail.json`; the replica is
+  healthy and the service shows "Deployed via a commit". The LAN checks below were repeated on it.
 - LAN: `https://luxgame.luxforge.dev` resolves to Nginx Proxy Manager, the certificate is valid,
   `scripts/smoke_check.py` passed over `wss://` (a real 5-second gather and its history entry),
   and Chromium (Playwright 1.49.1) loaded the game at 1280 x 800 and as an iPhone 13 with the
