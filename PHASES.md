@@ -17,7 +17,7 @@ Handoff record for agent work in this repository, as required by LuxForge [AI Ag
 | Phase | Branch | Status | Version | Pull request | Commit approval |
 | --- | --- | --- | --- | --- | --- |
 | 01 | `phase-01-luxrail-deployment-setup` | Done. Squash-merged into `Dev` as b1d340b. LuxRail `luxgame`/`dev` deploys from GitHub `Dev`; repository-based deploy verified on the LAN | 0.0.1 | #1 | Ben, 2026-12-09 14:42 UTC, same thread: "Approved. Commit using the proposed message, push and open the pull request into Dev." Merge: Ben, 2026-12-09 15:10 UTC, same thread: "Yes, squash-merge PR #1 into Dev." |
-| 03 | `phase-03-physical-inventory-storage` | Committed and pushed; pull request into `Dev` open, awaiting merge approval | 0.0.3 | See below | Ben, 2026-12-09 16:05 UTC, same phase 03 thread: "approvedf" in reply to the commit, push and pull request question. Merge: not yet authorised |
+| 03 | `phase-03-physical-inventory-storage` | Squash-merged into `Dev` via #3; LuxRail Dev deploy to be verified | 0.0.3 | #3 | Ben, 2026-12-09 16:05 UTC, same phase 03 thread: "approvedf" in reply to the commit, push and pull request question. Merge: Ben, 2026-12-09 16:09 UTC, same thread: "yes" to squash-merging PR #3 into Dev |
 | 02 | `phase-02-record-phase-closeout` | Done. Squash-merged into `Dev`: records the phase 01 close-out, the repository-based deploy and the handover for Physical Inventory & Storage. Documentation only | 0.0.2 | #2 | Ben, 2026-12-09 15:10 UTC, same thread: "Complete LFD-682 and close the phase record once verification passes." Merge: Ben, 2026-12-09 15:17 UTC, same thread: "yes" to squash-merging PR #2 into Dev |
 
 ## Handoff Notes
