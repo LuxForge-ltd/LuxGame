@@ -196,6 +196,8 @@ export interface InventoryData {
   kind: 'robot' | 'storage' | 'ground';
   capacity: number;
   slots: (InventorySlot | null)[];
+  /** How many of each item this inventory holds, counted by the API. */
+  totals: Record<string, number>;
   locks: string[];
   mandatoryFilter: string[] | null;
   playerFilter: string[];
@@ -219,11 +221,21 @@ export interface PileData {
   ty: number;
 }
 
+/** One owned item and where it is, counted by the API (catalogue order, only items owned). */
+export interface HoldingRow {
+  item: string;
+  total: number;
+  robot: number;
+  boxes: number;
+  ground: number;
+}
+
 export interface InventoryPayload {
   inventory: InventoryData;
   containers: ContainerData[];
   piles: PileData[];
   materials: Record<string, number>;
+  holdings: HoldingRow[];
 }
 
 export interface InventoryResultMessage {

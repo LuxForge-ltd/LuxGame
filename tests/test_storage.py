@@ -276,3 +276,20 @@ def test_global_total_survives_every_operation(near):
         cmd(near, "inventory:collect", pileId=pid)
     assert near.materials == start
     assert inv.aggregate([near.robot_inventory]) != start  # items really are spread out
+
+
+def test_inventory_payload_counts_holdings_for_the_browser(near):
+    clear_robot(near)
+    near.robot_inventory.slots[0] = Slot("logs", 10)
+    near.robot_inventory.slots[3] = Slot("logs", 5)
+    box = near.containers[boxes(near)[0]].inventory
+    box.slots[0] = Slot("logs", 7)
+    assert cmd(near, "inventory:drop", fromSlot=0, qty=4, tx=NEAR_BOXES[0] + 1, ty=NEAR_BOXES[1])["ok"]
+    payload = near.get_inventory_payload()
+    assert payload["inventory"]["totals"] == {"logs": 11}
+    rows = {r["item"]: r for r in payload["holdings"]}
+    assert rows["logs"] == {"item": "logs", "total": 11 + 7 + 4, "robot": 11, "boxes": 7, "ground": 4}
+    assert all(r["total"] > 0 for r in payload["holdings"])
+    order = list(inv.ITEM_CATALOG)
+    assert [r["item"] for r in payload["holdings"]] == sorted(rows, key=order.index)
+    assert sum(r["total"] for r in payload["holdings"]) == sum(near.materials.values())

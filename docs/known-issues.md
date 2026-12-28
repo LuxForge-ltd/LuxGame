@@ -11,6 +11,13 @@ gameplay; they are recorded here instead of being fixed speculatively.
   It now uses `.venv\Scripts\python.exe` and `python` on Windows.
 - `npm start` set `NODE_ENV` with POSIX syntax. It now passes `--production`.
 
+## Fixed in 0.0.7
+
+- The unused `@google/genai` and `dotenv` packages and the AI Studio `.env.example` (Gemini key,
+  `APP_URL`) are removed.
+- The deployed game no longer runs a Node server: nginx serves the built game and passes `/api/*`
+  and `/ws` to the API.
+
 ## Open
 
 - **One shared world.** Every visitor controls the same robot and sees the same state. Fine for a
@@ -18,13 +25,12 @@ gameplay; they are recorded here instead of being fixed speculatively.
 - **No persistence.** A restart or deploy resets the world (intended for now).
 - **Unseeded randomness.** Animal wandering uses Python's global `random`, so runs are not
   reproducible. Robot rules do not depend on it.
-- **Leftovers from AI Studio.** `@google/genai` and `dotenv` are installed but unused; `.env.example`
-  documents `GEMINI_API_KEY` and `APP_URL`, which nothing reads; `metadata.json` and the package
+- **Leftovers from AI Studio.** `metadata.json` and the package
   name `react-example` are AI Studio's; `bun.lock` remains beside `package-lock.json` (npm is used
   here).
 - **Bundle size.** The frontend is one 1.5 MB script (Phaser); no code splitting.
-- **Warnings.** Vite warns about `__dirname` in `vite.config.ts`, and `http-proxy` triggers Node's
-  `util._extend` deprecation warning.
+- **Warnings.** Vite warns about `__dirname` in `vite.config.ts`, and `http-proxy` (development
+  server only) triggers Node's `util._extend` deprecation warning.
 - **External fonts.** `index.html` still loads DM Sans and Outfit from Google Fonts as a fallback;
   the interface font, Pixelify Sans, is bundled.
 - **Piles ignore all-but-one.** Picking up a pile takes what fits; all-but-one and locks apply to

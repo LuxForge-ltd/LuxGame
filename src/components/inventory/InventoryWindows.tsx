@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CONTAINER_TRIM, itemIconUrls, uiIconUrls } from '../../game/itemArt';
 import type {
   ContainerData,
+  HoldingRow,
   InventoryData,
   ItemInfo,
   PileData,
@@ -48,7 +49,7 @@ interface Props {
   inventory: InventoryData | null;
   containers: ContainerData[];
   piles: PileData[];
-  materials: Record<string, number>;
+  holdings: HoldingRow[];
   items: Record<string, ItemInfo>;
   colors: { id: string; label: string }[];
   pixelIcons: PixelIconMap;
@@ -92,7 +93,7 @@ export function InventoryWindows(props: Props) {
     inventory,
     containers,
     piles,
-    materials,
+    holdings,
     items,
     colors,
     pixelIcons,
@@ -335,7 +336,7 @@ export function InventoryWindows(props: Props) {
     }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const locked = inv.locks.includes(stack.item);
-    const total = inv.slots.reduce((n, s) => n + (s && s.item === stack.item ? s.qty : 0), 0);
+    const total = inv.totals[stack.item] ?? stack.qty;
     let text = `${itemName(items, stack.item, stack.qty)} ×${stack.qty}`;
     if (total !== stack.qty) text += ` (${total} in all)`;
     if (locked) text += ' · locked: the last one stays';
@@ -520,10 +521,7 @@ export function InventoryWindows(props: Props) {
   } else if (panel?.kind === 'global') {
     body = (
       <GlobalInventory
-        inventory={inventory}
-        containers={containers}
-        piles={piles}
-        materials={materials}
+        holdings={holdings}
         items={items}
         itemIcons={itemIcons}
         boxIcon={ui.storage}
@@ -672,35 +670,19 @@ function ContainerSettings({
 }
 
 function GlobalInventory({
-  inventory,
-  containers,
-  piles,
-  materials,
+  holdings,
   items,
   itemIcons,
   boxIcon,
   close,
 }: {
-  inventory: InventoryData | null;
-  containers: ContainerData[];
-  piles: PileData[];
-  materials: Record<string, number>;
+  holdings: HoldingRow[];
   items: Record<string, ItemInfo>;
   itemIcons: Record<string, string>;
   boxIcon: string;
   close: React.ReactNode;
 }) {
-  const count = (inv: InventoryData | null | undefined, item: string) =>
-    inv ? inv.slots.reduce((n, s) => n + (s && s.item === item ? s.qty : 0), 0) : 0;
-  const rows = Object.keys(items)
-    .map((item) => ({
-      item,
-      total: materials[item] ?? 0,
-      robot: count(inventory, item),
-      boxes: containers.reduce((n, c) => n + count(c.inventory, item), 0),
-      ground: piles.reduce((n, p) => n + (p.item === item ? p.qty : 0), 0),
-    }))
-    .filter((r) => r.total > 0);
+  const rows = holdings;
 
   return (
     <div className="w-[min(92vw,300px)]">

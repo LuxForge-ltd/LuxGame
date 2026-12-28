@@ -5,7 +5,7 @@
     "watchPatterns": [
       "/src/**",
       "/index.html",
-      "/server.ts",
+      "/deploy/game/**",
       "/package.json",
       "/package-lock.json",
       "/tsconfig.json",

@@ -9,8 +9,8 @@ WebSocket on to the API, which has no public address.
 browser (React HUD + Phaser canvas)
    |  HTTP  /, /assets/*        WebSocket /ws        HTTP /api/*
    v
-game: server.ts (Node, Express, PORT)            health: /healthz (game only)
-   |  serves dist/ (production) or Vite middleware (development)
+game: nginx (PORT), or server.ts in development    health: /healthz (game only)
+   |  serves dist/ (deployed) or Vite middleware (npm run dev)
    |  proxies /api/* and upgrades /ws  ->  API_URL
    v
 api: backend/main.py (FastAPI + uvicorn, PORT)   health: /api/health
@@ -93,8 +93,9 @@ window or losing the connection cannot lose items. Covered by `tests/test_invent
 
 ## Runtime notes
 
-- With `API_URL` set (game image, LuxRail, compose) `server.ts` only proxies; the game image has no
-  Python and refuses to start without `API_URL`. Without it (`npm run dev`) `server.ts` starts the
+- The game image is nginx (`deploy/game/default.conf.template`): it serves `dist/` and passes
+  `/api/*` and `/ws` to `API_URL`, looking the API's address up again every 10 seconds. It has no
+  Node and no Python. `server.ts` is for `npm run dev`: with `API_URL` set it only proxies; without it it starts the
   Python process itself, restarts it if it exits, and stops it on `SIGINT` or `SIGTERM`. Either
   way it exits within 2 s.
 - When the API is down the page still loads; `/api/*` answers 502 and the WebSocket client keeps
