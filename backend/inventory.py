@@ -138,6 +138,7 @@ class Inventory:
             "kind": self.kind,
             "capacity": self.capacity,
             "slots": [None if s is None else {"item": s.item, "qty": s.qty} for s in self.slots],
+            "totals": self.totals(),
             "locks": sorted(self.locks),
             "mandatoryFilter": sorted(self.mandatory_filter) if self.mandatory_filter is not None else None,
             "playerFilter": sorted(self.player_filter),

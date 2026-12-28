@@ -1863,7 +1863,21 @@ class WorldSimulation:
             "containers": containers,
             "piles": [p.to_dict() for p in self.piles.values()],
             "materials": self.materials,
+            "holdings": self.get_holdings(),
         }
+
+    def get_holdings(self) -> List[Dict[str, Any]]:
+        """Each item owned, in catalogue order, with how many LuxBot carries, the boxes hold and lie on the ground."""
+        robot = self.robot_inventory.totals()
+        boxes = inv.aggregate(c.inventory for c in self.containers.values())
+        ground = inv.aggregate(p.inventory for p in self.piles.values())
+        rows = []
+        for item in inv.ITEM_CATALOG:
+            counts = {"robot": robot.get(item, 0), "boxes": boxes.get(item, 0), "ground": ground.get(item, 0)}
+            total = sum(counts.values())
+            if total > 0:
+                rows.append({"item": item, "total": total, **counts})
+        return rows
 
     def get_task_queue_snapshot(self) -> List[Dict[str, Any]]:
         items: List[Dict[str, Any]] = []

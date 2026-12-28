@@ -2,6 +2,11 @@
 
 What changed in LuxGame for the people who play and test it. Newest first.
 
+## 0.0.7 - 2026-12-28
+
+- The storage window's totals and the item tooltips now show counts worked out by the simulation, so they always match what LuxBot, the boxes and the ground really hold.
+- The game page is now served by a lighter web server. Playing is unchanged.
+
 ## 0.0.4 - 2026-12-09
 
 - The game and the simulation now run as two separate services. Updating only the look or the interface of the game no longer resets the world.

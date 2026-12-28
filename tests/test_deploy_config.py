@@ -61,7 +61,7 @@ def test_api_changes_do_not_redeploy_the_game():
 def test_each_service_watches_its_own_build_inputs():
     game = GAME["build"]["watchPatterns"]
     api = API["build"]["watchPatterns"]
-    for path in ["src/App.tsx", "index.html", "server.ts", "package.json", "package-lock.json",
+    for path in ["src/App.tsx", "index.html", "deploy/game/default.conf.template", "package.json", "package-lock.json",
                  "tsconfig.json", "vite.config.ts", "Dockerfile.game", ".dockerignore", "luxrail.json"]:
         assert matches(game, path), path
     for path in ["backend/main.py", "backend/inventory.py", "requirements.txt", "Dockerfile.api",

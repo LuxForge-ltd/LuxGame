@@ -36,15 +36,14 @@ and install `requirements.txt` itself. Deployed, the game and the API are two se
 | --- | --- |
 | `npm run dev` | Development server on port 3000 (Vite middleware, no hot reload of the simulation) |
 | `npm run build` | Production frontend build into `dist/` |
-| `npm start` | Production server: serves `dist/` on port 3000; starts the simulation itself unless `API_URL` is set |
 | `npm run lint` | TypeScript type check |
 | `.venv\Scripts\python -m pytest` | Simulation and WebSocket regression tests |
 | `.venv\Scripts\python scripts\smoke_check.py <url>` | Smoke check of a running game (health, page, WebSocket, a real gather) |
 
 Environment variables: `PORT` (default 3000), `PYTHON_PORT` (default 8765), `PYTHON` to
 pick the interpreter used to create `.venv`, and `API_URL` to use an API that is already running
-(for example `http://localhost:8080`) instead of starting one. Nothing else is needed. The Gemini and `APP_URL`
-settings in `.env.example` are left over from AI Studio and unused.
+(for example `http://localhost:8080`) instead of starting one. Nothing else is needed. The Node
+server is for development only; the deployed game is served by nginx.
 
 ## Container
 
@@ -52,7 +51,7 @@ Two images, the same two services as on LuxRail:
 
 | Image | Dockerfile | Serves | Health |
 | --- | --- | --- | --- |
-| Game | `Dockerfile.game` | The built frontend; passes `/api/*` and `/ws` to `API_URL` | `/healthz` (does not depend on the API) |
+| Game | `Dockerfile.game` | nginx with the built frontend; passes `/api/*` and `/ws` to `API_URL` (no Node at run time) | `/healthz` (does not depend on the API) |
 | API | `Dockerfile.api` | The Python simulation: `/api/*` and the `/ws` WebSocket | `/api/health` |
 
 `compose.yaml` runs both, with the API private to the compose network:

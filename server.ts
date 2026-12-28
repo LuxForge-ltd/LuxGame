@@ -8,9 +8,10 @@ import { createServer as createViteServer } from 'vite';
 
 const PORT = Number(process.env.PORT || 3000);
 const PYTHON_PORT = Number(process.env.PYTHON_PORT || 8765);
-const IS_PROD = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
-// API_URL points at a separately run API service (on LuxRail, http://api.internal:8080).
-// Without it, this server starts the Python simulation itself on 127.0.0.1, for local development.
+// The local development server only: Vite middleware plus a proxy for /api and /ws. Deployed
+// images serve the built game with nginx (Dockerfile.game) and run no Node.
+// API_URL points at an API that is already running; without it, this server starts the Python
+// simulation itself on 127.0.0.1.
 const API_URL = (process.env.API_URL || '').trim().replace(/\/+$/, '');
 const PYTHON_TARGET = API_URL || `http://127.0.0.1:${PYTHON_PORT}`;
 const SPAWN_LOCAL_API = !API_URL;
@@ -128,9 +129,6 @@ async function waitForPythonReady(timeoutMs = 15000): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   if (SPAWN_LOCAL_API) {
-    if (IS_PROD && process.env.LUXGAME_REQUIRE_API_URL === '1') {
-      throw new Error('API_URL is not set: the game image has no Python simulation of its own.');
-    }
     const pythonBin = await ensurePythonEnvironment();
     startPythonBackend(pythonBin);
     await waitForPythonReady();
@@ -170,22 +168,14 @@ async function bootstrap(): Promise<void> {
     proxy.web(req, res);
   });
 
-  if (IS_PROD) {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
-  } else {
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: false,
-      },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  }
+  const vite = await createViteServer({
+    server: {
+      middlewareMode: true,
+      hmr: false,
+    },
+    appType: 'spa',
+  });
+  app.use(vite.middlewares);
 
   const httpServer = http.createServer(app);
 
@@ -215,7 +205,7 @@ async function bootstrap(): Promise<void> {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `[server] LuxGame listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'}, ${SPAWN_LOCAL_API ? 'local simulation' : 'API service'} -> ${PYTHON_TARGET})`
+      `[server] LuxGame listening on http://0.0.0.0:${PORT} (development, ${SPAWN_LOCAL_API ? 'local simulation' : 'API service'} -> ${PYTHON_TARGET})`
     );
   });
 }

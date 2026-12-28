@@ -27,6 +27,7 @@ import type {
   ConnectionStatus,
   ContainerData,
   InventoryData,
+  HoldingRow,
   InventoryPayload,
   PileData,
   EntitySnapshot,
@@ -92,7 +93,7 @@ export default function App() {
   const hintTimerRef = useRef<number | null>(null);
 
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
-  const [materials, setMaterials] = useState<Record<string, number>>({});
+  const [holdings, setHoldings] = useState<HoldingRow[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [activityHistory, setActivityHistory] = useState<ActivityHistoryEntry[]>([]);
   const [queueCapacity, setQueueCapacity] = useState<QueueCapacity>(DEFAULT_CAPACITY);
@@ -208,6 +209,7 @@ export default function App() {
       if (msg.inventory) setRobotInventory(msg.inventory);
       setContainers(msg.containers ?? []);
       setPiles(msg.piles ?? []);
+      setHoldings(msg.holdings ?? []);
     };
 
     const scene = new MeadowScene({
@@ -332,7 +334,6 @@ export default function App() {
       },
       onWorldInit: (msg) => {
         tileSizeRef.current = msg.map.tileSize ?? 16;
-        setMaterials(msg.materials ?? {});
         applyInventory(msg);
         robotTileRef.current = {
           tx: Math.floor(msg.player.x / tileSizeRef.current),
@@ -375,7 +376,6 @@ export default function App() {
         }
       },
       onWorldDelta: (msg) => {
-        setMaterials(msg.materials ?? {});
         applyInventory(msg);
         scene.setStorageState(msg.containers ?? [], msg.piles ?? []);
         applyTasksIfChanged(msg.taskQueue ?? [], msg.queueCapacity);
@@ -510,13 +510,7 @@ export default function App() {
     e.stopPropagation();
   };
 
-  const robotCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const s of robotInventory?.slots ?? []) {
-      if (s) counts[s.item] = (counts[s.item] ?? 0) + s.qty;
-    }
-    return counts;
-  }, [robotInventory]);
+  const robotCounts = robotInventory?.totals ?? {};
   const robotLoad = {
     used: robotInventory?.slots.filter(Boolean).length ?? 0,
     capacity: robotInventory?.capacity ?? 27,
@@ -708,7 +702,7 @@ export default function App() {
         inventory={robotInventory}
         containers={containers}
         piles={piles}
-        materials={materials}
+        holdings={holdings}
         items={catalog.items ?? {}}
         colors={catalog.containerColors ?? []}
         pixelIcons={pixelIcons}
